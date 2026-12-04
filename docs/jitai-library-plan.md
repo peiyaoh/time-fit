@@ -1,8 +1,6 @@
 # time-fit → Open-Source JITAI Library: Continuation Plan
 
-_Status: **FINAL (v6.1)**, 2026-09-22 (v6.1 = user decision on fitbit-break + Run 6 review), after 5 critique runs (Runs 1–2 critiqued by Codex; Codex hit its usage limit during Run 3, so Claude took the critic role for Runs 3–5). Under review: Codex critique ↔ Claude pushback, 5 runs.
-Progress log: [`jitai-library-plan-progress.md`](jitai-library-plan-progress.md).
-Round-by-round critiques: [`jitai-library-plan-review/`](jitai-library-plan-review/).
+_Status: **FINAL (v6.1)**, 2026-09-22 (v6.1 = user decision on fitbit-break).
 Supersedes the forward-looking stages (2–7) of [`refactor-plan.md`](refactor-plan.md); that
 file stays as the historical record of Stage 1 / partial Stage 3._
 
@@ -320,8 +318,8 @@ works. **take-a-break runs on core** (memory store + `/desktop`) with no DB conf
 
 ### Stage F: Concurrency and throughput
 > **Status (2026-09-27): done.** A per-tick cron/fixed-time occurrence memo, report-only
-> benchmark, and concurrency/backpressure coverage are implemented. Run-0 measurements and
-> the latest review response are in [`stage-f-review/`](stage-f-review/).
+> benchmark, and concurrency/backpressure coverage are implemented. Current measurements are in
+> [`guides/performance.md`](guides/performance.md).
 >
 > **Built:** a per-tick occurrence memo, O(1) memory-store pruning for a quadratic review-found
 > bug, a latency-case benchmark, and concurrency coverage including Prisma SQLite at 8.
@@ -330,8 +328,8 @@ works. **take-a-break runs on core** (memory store + `/desktop`) with no DB conf
 > `Condition.evaluateBatch` (no measured bottleneck); log levels already existed, with
 > per-participant events at debug level.
 >
-> **Headline:** the 10,000 × 20 default-memory tick improved from 231.8 s to 6.2 s; with
-> simulated 1 ms I/O, concurrency 32 is about 22× concurrency 1.
+> **Headline (measured 2026-09-27):** the 10,000 × 20 default-memory tick improved from
+> 231.8 s to 6.2 s; with simulated 1 ms I/O, concurrency 32 was about 22× concurrency 1.
 >
 > **Follow-up:** Stage G will publish this measured envelope in the README.
 
@@ -343,7 +341,7 @@ report-only).
 ### Stage G: Open-source release readiness
 > **Status (2026-09-29): sections 1–4 are done.** The storage test flake is fixed at its cause,
 > publishable packages have 0 production advisories, project policies are approved, and library
-> docs/release tooling are complete. See [`stage-g-review/`](stage-g-review/). **Section 5
+> docs/release tooling are complete. **Section 5
 > remains an owner release decision:** confirm npm scope, merge to `main`, flip publishable
 > packages from `private: true`, run the provenance publish dry run, and make the first `0.x`
 > release.
@@ -371,11 +369,3 @@ fitbit-break is quarantined in `contrib/legacy` with its known defects documente
   near-term features, so it is quarantined, Stage A is dropped, and D′ is not planned.
 - Keep monorepo in this repo (default) vs. new library repo with apps as examples.
 - Core name: `@time-fit/core` (default) vs. reusing `@time-fit/time-engine`.
-
-## 7. How this plan was produced
-Five critique runs (full record in [`jitai-library-plan-review/`](jitai-library-plan-review/)
-and [`jitai-library-plan-progress.md`](jitai-library-plan-progress.md)):
-v1 → Codex 5/10 → v2 → Codex 7/10 → v3 → critic 7/10 → v4 → critic 8/10 → v5 → critic 9/10 → **v6 final**.
-Runs 3–5 were critiqued by Claude after Codex hit its usage limit. Those runs lack an
-independent reviewer; the user then asked Claude (not Codex) to do a post-final review: see
-[`run-6-claude-review.md`](jitai-library-plan-review/run-6-claude-review.md).

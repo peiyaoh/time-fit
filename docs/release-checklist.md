@@ -1,6 +1,6 @@
 # Release checklist: Stage G section 5 (owner actions)
 
-Stage G sections 1–4 are done (see [`stage-g-review/`](stage-g-review/README.md)). What remains
+Stage G sections 1–4 are done. What remains
 are owner decisions and the first release. Work through the steps in order; each one says how to
 verify it.
 

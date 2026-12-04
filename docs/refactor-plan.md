@@ -3,11 +3,6 @@
 > **Superseded by [docs/jitai-library-plan.md](jitai-library-plan.md).** This document is
 > retained only as the historical record of the earlier refactor stages.
 
-_Produced via 5 rounds of Claude draft ↔ Codex-style adversarial critique (Phase 1),
-followed by a second 5-round pass where Codex reviewed Stage 1's proposed solutions against
-alternatives and Claude critiqued/pushed back (Phase 2) — both phases verified directly
-against the `refactor-1` branch. Phase 2 verdict: no showstoppers, Stage 1 text finalized._
-
 ## Current state assessment
 
 - Broken relative imports in `fitbit-integration` resolve outside the repo entirely
@@ -325,70 +320,3 @@ single pass.
 unmergeable long-lived branch. Stage 3 (a+b) is the highest-risk, highest-effort stage in
 the plan — explicitly sized as disproportionate to the others — and stays split into two
 PRs specifically so a partial rollback is possible if 3b's interface design needs rework.
-
-## Provenance of this plan
-
-- **Round 1** established the baseline defects (broken imports, phantom specifiers, no
-  CI) and flagged missing risks: TypeScript/module-system decision, versioning, secrets
-  audit, app-compatibility smoke testing, observability, licensing.
-- **Round 2** pushed the storage-interface work deeper (found `DatabaseUtility.js` is a
-  domain-logic god object, not thin CRUD), found the `database/prisma.js` vs.
-  `helper/prisma.js` duplication, flagged `time-engine`'s coupling into `helper`, and
-  argued the original 11-stage plan was too heavy for a solo maintainer — collapsed to 7.
-- **Round 3** sized Stage 3 as disproportionately large and split it into 3a/3b, surfaced
-  a live React version conflict in `web-components`, flagged `web-components` itself as
-  scope creep, and required a PR-per-stage shipping strategy.
-- **Round 4** corrected a factual error (this plan previously and incorrectly attributed a
-  `TimeZoneHelper` dependency to `time-engine`; grep confirmed zero references — the real
-  set is `DateTimeHelper`/`RandomizationHelper`/`BooleanHelper`/`ObjectHelper`/
-  `UserInfoHelper`), found `packages/database` has zero existing tests (making the
-  original Stage 3a safety claim vacuous, fixed via characterization-tests-first), and
-  added the Definition of Done plus root `package.json` dependency cleanup.
-- **Round 5** re-verified three previously-unchecked factual claims against the repo (all
-  confirmed exact), found no showstoppers, and rated the plan 9/10 — ready to ship as
-  final.
-
-### Phase 2 — Stage 1 solution review (5 rounds, no code changes)
-
-Requested separately: Codex reviews Stage 1's specific line items, enumerates alternative
-solutions for each, and compares them on correctness/simplicity/effectiveness/performance/
-over-engineering; Claude critiques the review each round.
-
-- **Round 1** confirmed all 11 original Stage 1 items against the repo and found the
-  chosen solution was already best for 9 of them (no viable alternative beat: fixing
-  broken imports as specifier+dependency, inlining the one-call `RandomizationHelper`
-  usage, adding the missing `seedrandom` dep, standing up CI). Found two new defects:
-  `time-engine`'s helper imports were misclassified as "phantom specifier" bugs (they're
-  relative-import bugs); and a previously-undocumented duplicate `TaskExecutor.js` exists
-  in both `time-engine` and `task-management` with no stated canonical version. Proposed
-  the React version conflict be fixed by moving `react`/`react-dom` to peer-only
-  dependencies in `web-components` rather than forcing a major-version bump on
-  `apps/fitbit-break` — a simpler, lower-risk alternative than the plan's original wording.
-- **Round 2** — Claude surfaced that `apps/fitbit-break/pages/api/cron.js` (the app's real
-  scheduled-task entry point) imports a nonexistent local file, escalating the
-  TaskExecutor-duplication question from "which is canonical" to "there's also a live
-  broken production endpoint." Codex confirmed this and recommended folding the fix into
-  Stage 1, with the CI smoke-boot job required to exercise the cron route specifically
-  (a bare process-boot check wouldn't have caught this class of bug).
-- **Round 3** — Codex's round-1/2 recommendation to canonicalize on `task-management`'s
-  `TaskExecutor` (reasoning: `apps/fitbit-break`'s package.json declares it as a
-  dependency) was challenged by Claude: `time-engine` is the plan's own already-settled
-  public-API entry point (Stage 4), is live (exercised by `apps/take-a-break`), and
-  `task-management`'s copy has zero confirmed callers anywhere. Codex re-verified directly
-  and reversed its recommendation — `time-engine`'s `TaskExecutor` is canonical.
-- **Round 4** — a holistic pass found the growing Stage 1 item list (14+ items) was mixing
-  must-fix bugs with pure cleanup, and, following up on Round 3's finding, confirmed that
-  **all** of `packages/task-management` (not just its `TaskExecutor.js`) has zero callers
-  anywhere in the repo — recommended deleting the whole package rather than backfilling
-  tests for it in Stage 6. Proposed splitting into a new Stage 1.5 for the cleanup items.
-- **Round 5 (final)** — Claude pushed back on introducing a whole new stage number for
-  what's mechanical cleanup, since earlier Phase 1 rounds already collapsed an
-  over-inflated 11-stage plan to 7 for the same solo-maintainer reason; proposed 1a/1b
-  within a single Stage 1 instead (mirroring the existing 3a/3b pattern). Codex agreed,
-  re-verified the cron.js and task-management findings a third time (both held), caught
-  one remaining gap (the plan text needed to explicitly say to remove
-  `apps/fitbit-break/package.json`'s now-dangling `@time-fit/task-management` dependency
-  line, not just delete the package directory), and confirmed no showstoppers. Claude then
-  discovered, while doing the final integration pass, that `cron.js` is broken more badly
-  than stated — it imports **four** nonexistent local files, not one — and updated Stage 1a
-  accordingly.

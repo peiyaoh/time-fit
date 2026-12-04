@@ -85,7 +85,7 @@ Defaults: `catchUpWindowMinutes: 5`, `concurrency: 1`, `pageSize: 100`, and
 `pluginTimeoutMs: 30_000`. Start I/O-bound deployment tuning near concurrency 8, measure it, and
 keep `pageSize` at least four times concurrency to avoid underfilled page waves. Concurrency is
 1–64; it preserves order within each participant, not across participants. See the
-[performance benchmark](../../docs/stage-f-review/README.md), [calendar ADR](../../docs/adr/0005-calendar-and-scheduling.md), and [engine clarifications](../../docs/adr/0009-stage-c2-engine-clarifications.md).
+[performance and tuning guide](../../docs/guides/performance.md), [calendar ADR](../../docs/adr/0005-calendar-and-scheduling.md), and [engine clarifications](../../docs/adr/0009-stage-c2-engine-clarifications.md).
 
 Read [delivery guarantees](../../docs/guides/delivery-guarantees.md) and
 [privacy guidance](../../docs/guides/privacy.md) before a study deployment. Generated `.d.ts`

@@ -20,7 +20,7 @@ conditions are superseded by core's `time-window` condition. See
 As of 2026-09-28, the Stage G dependency audit classified GitHub's `yarn.lock` alerts on `main`
 as: 0 publishable-runtime, 111 legacy/non-publishable, 29 shared development-tooling, and 3 for
 packages no longer resolved on `refactor-1`. On this branch, lockfile-only refreshes then moved
-8 of the 9 shared-tooling families to patched versions (see `docs/stage-g-review/`). The
+8 of the 9 shared-tooling families to patched versions. The
 exception is `tar` 6.2.1, pinned by this app's `bcrypt@5` → `@mapbox/node-pre-gyp@1` chain.
 This frozen legacy code is quarantined, so its advisories are accepted rather than repaired.
 Publishable runtime dependencies are audited separately and report none. GitHub's Dependabot
