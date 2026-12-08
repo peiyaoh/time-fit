@@ -42,7 +42,7 @@ export function createTimeEngine(config) {
   function start() {
     if (running) return;
     // Read first: a clock that throws here fails start() without leaving it marked as running.
-    const nowMs = engine.clock.now().getTime();
+    const nowMs = clockReadingMs(engine.clock.now());
     running = true;
     scheduleNextMinute(nowMs);
   }
@@ -67,12 +67,13 @@ export function createTimeEngine(config) {
     let rearmed = false;
     try {
       const now = engine.clock.now();
-      scheduleNextMinute(now.getTime());
+      const nowMs = clockReadingMs(now);
+      scheduleNextMinute(nowMs);
       rearmed = true;
       // Timers run on a monotonic clock, so one can fire before clock.now() reaches its boundary,
       // and a clock stepped back is further behind still. The timer set above waits for the clock
       // instead of ticking early.
-      if (now.getTime() < boundaryMs) return;
+      if (nowMs < boundaryMs) return;
       await tick(now);
     } catch (error) {
       // A bug inside tick, or a clock that throws or returns a non-Date, must not kill the timer
@@ -83,6 +84,12 @@ export function createTimeEngine(config) {
   }
 
   return Object.freeze({ tick, start, stop });
+}
+
+// An injected clock may return anything; a non-Date takes the invalid-reading path, so tick()
+// reports it and the timer retries a minute later instead of every millisecond.
+function clockReadingMs(now) {
+  return now instanceof Date ? now.getTime() : Number.NaN;
 }
 
 function nextMinuteBoundary(afterMs) {

@@ -27,8 +27,10 @@ Each timer remembers the minute boundary it was set for. When it fires, the engi
 `clock.now()` and sets the next timer for the first minute boundary after that reading. If the
 reading is short of the boundary the firing timer was set for, it does not tick; otherwise it runs
 `tick` at that reading. A clock reading that is not a valid time crashes that one tick (logged as
-`tick-crashed`), and the timer reads the clock again a minute later. If the reading at `start()` is
-invalid, the first tick runs a minute later.
+`tick-crashed`), and the timer reads the clock again a minute later. A clock that throws, or returns
+something other than a `Date`, is handled the same way. If the reading at `start()` is invalid or
+not a `Date`, the first tick runs a minute later; if the clock throws there, `start()` throws to its
+caller and the engine stays stopped, so `start()` can be called again.
 
 *Why:* Node timers run on a monotonic clock and can fire before `clock.now()` reaches the boundary:
 usually by a millisecond, or by seconds to hours after the wall clock is stepped back (by NTP, or a

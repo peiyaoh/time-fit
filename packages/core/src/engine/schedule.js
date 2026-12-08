@@ -1,4 +1,5 @@
 import { LOCAL_TIME_PATTERN, checkpointKind, localDatesForWindow, occurrences } from "../checkpoint.js";
+import { boundError } from "../boundedError.js";
 import { invokeIsolated } from "./plugins.js";
 
 /**
@@ -65,10 +66,15 @@ async function resolvePreferenceTimes(checkpoint, input) {
       entries.push([localDate, result.value]);
     } else {
       outcomes.push("preferenceUnresolved");
-      logger.debug("preference-unresolved", { ...request, localDate, error: result?.error ?? { code: "invalid-preference-result" } });
+      logger.debug("preference-unresolved", { ...request, localDate, error: unresolvedPreferenceError(result) });
     }
   }
   return { resolvedTimes: Object.fromEntries(entries), outcomes };
+}
+
+// A resolver's returned error is bounded like a thrown one (ADR 0013 §6); other fields are dropped.
+function unresolvedPreferenceError(result) {
+  return typeof result?.error?.code === "string" ? boundError(result.error) : { code: "invalid-preference-result" };
 }
 
 function isResolvedTime(result) {

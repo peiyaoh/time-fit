@@ -283,7 +283,8 @@
 /**
  * @typedef {object} TimeEngine
  * @property {(now?: Date) => Promise<TickResult>} tick  primary entry point (ADR 0005 §4)
- * @property {() => void} start  ticks at every minute boundary
+ * @property {() => void} start  ticks at every minute boundary; throws, leaving the engine
+ *   stopped, if the clock throws when it is first read
  * @property {() => Promise<void>} stop  resolves after any in-flight tick finishes
  */
 

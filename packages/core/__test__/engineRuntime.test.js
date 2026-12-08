@@ -293,8 +293,9 @@ describe("participants", () => {
       { id: 7n, timeZone: "UTC" },
       { id: null, timeZone: "UTC" },
       { timeZone: "UTC" },
+      { id: "tz-bad", timeZone: "Not/AZone" },
     ]);
-    expect(await counts(engine)).toMatchObject({ participantInvalid: 5 });
+    expect(await counts(engine)).toMatchObject({ participantInvalid: 5, participantInvalidTimezone: 1 });
     const logged = events.filter(({ event }) => event === "participant-invalid").map(({ fields: { tickId, ...rest } }) => rest);
     expect(logged).toStrictEqual([
       { participantId: `${"x".repeat(255)}…` },
@@ -303,6 +304,8 @@ describe("participants", () => {
       { participantId: null, participantIdType: "null" },
       { participantId: null, participantIdType: "undefined" },
     ]);
+    const timeZoneEvent = events.find(({ event }) => event === "participant-invalid-timezone");
+    expect(timeZoneEvent.fields).toStrictEqual({ tickId: expect.any(String), participantId: "tz-bad" });
   });
 
   test("a participant that cannot be cloned is logged with the clone error", async () => {
@@ -518,6 +521,21 @@ describe("preference checkpoints", () => {
     expect(summary.counts).toMatchObject({ completed: 1, preferenceUnresolved: 3 });
     expect(store.decisionLog.records()[0]).toMatchObject({ participantId: "alice", scheduledAt: NINE.toISOString() });
     expect(requests[0]).toEqual({ participantId: "alice", request: { taskId: "walk-prompt", checkpointId: "wake", preference: "wakeupTime" }, localDate: "2026-09-22" });
+  });
+
+  test("an unresolved preference logs a bounded error and drops the resolver's other fields", async () => {
+    const resolver = async (participant) => {
+      if (participant.id === "huge") return { ok: false, error: { code: "c".repeat(500), message: "m".repeat(200_000), extra: { secret: 1 } } };
+      return { ok: true, value: "7am" };
+    };
+    const people = ["huge", "junk"].map((id) => ({ id, timeZone: "UTC" }));
+    const { engine, events } = engineWith({ participants: people, tasks: [task], preferenceResolver: resolver });
+    await engine.tick(NINE);
+    const errors = events.filter(({ event }) => event === "preference-unresolved").map(({ fields }) => fields.error);
+    expect(errors).toStrictEqual([
+      { code: `${"c".repeat(MAX_ERROR_CODE_LENGTH - 1)}…`, message: `${"m".repeat(MAX_ERROR_MESSAGE_LENGTH - 1)}…` },
+      { code: "invalid-preference-result" },
+    ]);
   });
 });
 
@@ -777,7 +795,7 @@ describe("start / stop", () => {
 
   test.each([
     ["throws", () => { throw new Error("ntp down"); }, "ntp down"],
-    ["returns a number", () => Date.now(), "now.getTime is not a function"],
+    ["returns a number", () => Date.now(), "tick: now must be a valid Date"],
   ])("a clock that %s at one boundary crashes that tick and the timer recovers at the next minute", async (_label, badNow, message) => {
     jest.useFakeTimers({ now: new Date("2026-09-22T08:59:30.000Z") });
     let clockBroken = false;
@@ -791,6 +809,15 @@ describe("start / stop", () => {
     expect(crashes).toHaveLength(1);
     expect(crashes[0].fields.error.message).toContain(message);
     expect(tickTimes(events)).toEqual(["2026-09-22T09:01:00.000Z", "2026-09-22T09:02:00.000Z"]);
+    await engine.stop();
+  });
+
+  test("a Date-like clock reading is retried once a minute, not every millisecond", async () => {
+    jest.useFakeTimers({ now: new Date("2026-09-22T08:59:30.000Z") });
+    const { engine, names } = engineWith({ clock: { now: () => ({ getTime: () => Infinity }) } });
+    engine.start();
+    await jest.advanceTimersByTimeAsync(150_000);
+    expect(names().filter((name) => name === "tick-crashed")).toHaveLength(2);
     await engine.stop();
   });
 
