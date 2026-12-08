@@ -4,8 +4,9 @@ This example sends you a desktop notification every 30 minutes on weekdays (in y
 zone) reminding you to take a break from your screen. It needs no database: tasks and
 decision records live in memory.
 
-The complete code is [`apps/take-a-break/index.js`](../apps/take-a-break/index.js). Run it
-from the project folder with:
+The complete code is in [`apps/take-a-break/engine.js`](../apps/take-a-break/engine.js), which sets
+up the engine, and [`apps/take-a-break/index.js`](../apps/take-a-break/index.js), which starts it.
+Run it from the project folder with:
 
 ```bash
 yarn example1

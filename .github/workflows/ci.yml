@@ -131,7 +131,7 @@ jobs:
       - name: Run a deterministic apps/take-a-break tick
         run: |
           node --input-type=module -e '
-            import { runTakeABreakTick } from "./apps/take-a-break/index.js";
+            import { runTakeABreakTick } from "./apps/take-a-break/engine.js";
             const notifier = { notify: async () => "smoke" };
             const summary = await runTakeABreakTick(new Date("2026-09-22T14:30:00.000Z"), { desktopNotifier: notifier });
             if (summary.counts.completed !== 1) throw new Error(`expected one completed delivery, got ${summary.counts.completed}`);

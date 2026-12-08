@@ -1,5 +1,10 @@
 import { expect, test } from "@jest/globals";
-import { runTakeABreakTick } from "../index.js";
+import { spawn } from "node:child_process";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { runTakeABreakTick } from "../engine.js";
+
+const APP_DIRECTORY = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 function promiseNotifier() {
   const shown = [];
@@ -30,4 +35,22 @@ test("a notifier callback error is recorded as a failed decision", async () => {
   const notifier = { notify(options, callback) { setTimeout(() => callback(new Error("notifications disabled")), 5); return this; } };
   const summary = await runTakeABreakTick(new Date("2026-09-22T14:30:00.000Z"), { desktopNotifier: notifier });
   expect(summary.counts).toMatchObject({ completed: 0, failed: 1 });
+});
+
+// The engine's minute timer keeps the process alive, so a process still running after a
+// moment has started the engine; one that exits right away scheduled nothing.
+test.each([
+  ["the app directory", APP_DIRECTORY],
+  ["index.js", join(APP_DIRECTORY, "index.js")],
+])("running %s starts the engine", async (_label, entry) => {
+  const app = spawn(process.execPath, [entry], { stdio: "ignore" });
+  const exitCode = await new Promise((resolve) => {
+    const stillRunning = setTimeout(() => resolve("running"), 1_000);
+    app.once("exit", (code) => {
+      clearTimeout(stillRunning);
+      resolve(code);
+    });
+  });
+  app.kill();
+  expect(exitCode).toBe("running");
 });
