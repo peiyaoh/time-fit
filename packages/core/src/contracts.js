@@ -222,9 +222,9 @@
  */
 
 /**
- * What a `snapshot` hook may return: any value but a promise or other thenable. The engine
- * stores the snapshot synchronously, so an async hook would leave nothing to store; at runtime
- * it is recorded as `snapshotFailed` with code `snapshot-async`.
+ * What a `snapshot` hook may return: any value whose type has no `then` property, so no promise or
+ * other thenable. The engine stores the snapshot synchronously; at runtime an async hook's result
+ * is recorded as `snapshotFailed` with code `snapshot-async`.
  * @typedef {string | number | boolean | bigint | symbol | null | undefined | (object & { then?: never })} SnapshotValue
  */
 

@@ -64,7 +64,9 @@ Supply `storage` with `participants.iterate({ cursor, limit })`, either static `
 `recordGap`). You may override any of those ports directly. Optional ports are `clock`, `random`,
 `logger`, `preferenceResolver`, and `snapshot`. `snapshot(participant)` must return its value
 synchronously: one that returns a promise is recorded as `snapshotFailed` with code
-`snapshot-async`, so load the data it needs before the tick. A tasks port that filters by an end date should
+`snapshot-async`, so put the data it needs on the participants that `participants.iterate` returns.
+Participant fields other than `id` and `timeZone` are typed `unknown`, so wrap one before returning
+it, as in `({ profile: participant.profile })`. A tasks port that filters by an end date should
 keep tasks whose `activeUntil` is after `windowFrom` (the start of the tick's evaluation window),
 not after `at`; otherwise an occurrence just before a task's end is skipped when the tick runs
 after it. The [ports ADR](../../docs/adr/0002-ports.md) and

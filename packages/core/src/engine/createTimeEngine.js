@@ -3,7 +3,6 @@ import { describeError } from "./logging.js";
 import { runTick } from "./tick.js";
 
 const MILLISECONDS_PER_MINUTE = 60_000;
-const EARLY_TIMER_TOLERANCE_MS = 1_000;
 
 /**
  * Creates an engine instance. Configuration is validated up front; an unusable config throws
@@ -52,21 +51,23 @@ export function createTimeEngine(config) {
     if (inFlightTick !== null) await inFlightTick.catch(() => undefined);
   }
 
-  // Re-armed before each tick runs, so stop() during a tick clears the next timer too. The delay
-  // counts from the clock reading, so an early firing does not carry into the next minute. A clock
+  // Re-armed before each tick runs, so stop() during a tick clears the next timer too. A clock
   // that returned an invalid Date is read again a minute later, not in a 1 ms loop.
-  function scheduleNextMinute(afterMs, nowMs = afterMs) {
-    const boundaryMs = nextMinuteBoundary(afterMs);
+  function scheduleNextMinute(nowMs) {
+    const boundaryMs = nextMinuteBoundary(nowMs);
     const delay = Number.isNaN(boundaryMs) ? MILLISECONDS_PER_MINUTE : boundaryMs - nowMs;
     timer = setTimeout(() => onMinuteBoundary(boundaryMs), delay);
   }
 
   async function onMinuteBoundary(boundaryMs) {
-    const nowMs = engine.clock.now().getTime();
-    const tickMs = minuteTickTime(boundaryMs, nowMs);
-    scheduleNextMinute(tickMs, nowMs);
+    const now = engine.clock.now();
+    scheduleNextMinute(now.getTime());
+    // Timers run on a monotonic clock, so one can fire before clock.now() reaches its boundary,
+    // and a clock stepped back is further behind still. The timer set above waits for the clock
+    // instead of ticking early.
+    if (now.getTime() < boundaryMs) return;
     try {
-      await tick(new Date(tickMs));
+      await tick(now);
     } catch (error) {
       // A bug inside tick must not kill the timer loop; the next minute tries again.
       engine.logger.error("tick-crashed", { error: describeError(error) });
@@ -78,12 +79,4 @@ export function createTimeEngine(config) {
 
 function nextMinuteBoundary(afterMs) {
   return (Math.floor(afterMs / MILLISECONDS_PER_MINUTE) + 1) * MILLISECONDS_PER_MINUTE;
-}
-
-// Timers run on a monotonic clock and can fire just before clock.now() reaches their boundary.
-// Within the tolerance the tick runs at the boundary, so that minute's occurrences are in it. A
-// clock further behind was stepped back, and is trusted so that nothing is sent early.
-function minuteTickTime(boundaryMs, nowMs) {
-  const earlyByMs = boundaryMs - nowMs;
-  return earlyByMs > 0 && earlyByMs <= EARLY_TIMER_TOLERANCE_MS ? boundaryMs : nowMs;
 }

@@ -96,7 +96,7 @@ describe("evaluateEligibility guards", () => {
   test.each([
     ["a string", "alice"],
     ["a frozen object", Object.freeze({})],
-  ])("rejects participantIds given as %s instead of substring-matching or crashing", (_label, participantIds) => {
+  ])("rejects participantIds given as %s with a clear TypeError", (_label, participantIds) => {
     expect(() => verdict({ eligibility: { participantIds } })).toThrow("evaluateEligibility: eligibility.participantIds must be an array");
   });
 });
