@@ -17,7 +17,9 @@ produce the same visible state.
 
 `tick(now)` evaluates only `(max(lastTick, now - catchUpWindow), now]`. If elapsed time exceeds
 the configured catch-up window, older occurrences are not evaluated; the engine logs
-`scheduler-missed-window` and calls `decisionLog.recordGap` when provided. After restart there is
+`scheduler-missed-window` and calls `decisionLog.recordGap` when provided. While ticks keep
+failing, each tick records only the missed time not yet recorded, so gap records do not overlap;
+a `recordGap` that throws is retried by the next tick. After restart there is
 no durable scheduler watermark, so the window is re-covered and the unique claim suppresses any
 duplicate decision. These are scheduling facts, not evidence of delivery. See
 [ADR 0005](../adr/0005-calendar-and-scheduling.md).

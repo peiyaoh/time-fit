@@ -98,6 +98,43 @@ describe("tick failure handling", () => {
     expect(capture.names()).toContain("decision-log-record-gap-failed");
   });
 
+  test("a stretch missed while ticks keep failing is recorded once", async () => {
+    const { participants, decisionLog } = createMemoryStore({ participants: [alice] });
+    let tasksDown = false;
+    const tasks = { listActive: async () => (tasksDown ? Promise.reject(new Error("db down")) : [participantTask()]) };
+    const engine = createTimeEngine({ participants, decisionLog, tasks, actions: [recordingAction()] });
+    const at = (minute) => new Date(`2026-09-22T14:${minute}:00.000Z`);
+    await engine.tick(at("00"));
+    tasksDown = true;
+    for (const minute of ["06", "07", "08", "09"]) await engine.tick(at(minute));
+    tasksDown = false;
+    expect((await engine.tick(at("10"))).completed).toBe(true);
+    await engine.tick(at("20"));
+    expect(decisionLog.gaps().map(({ from, to }) => [from.slice(11, 16), to.slice(11, 16)])).toEqual([
+      ["14:00", "14:01"],
+      ["14:01", "14:02"],
+      ["14:02", "14:03"],
+      ["14:03", "14:04"],
+      ["14:04", "14:05"],
+      ["14:10", "14:15"],
+    ]);
+  });
+
+  test("a stretch whose recordGap failed is recorded by the next tick", async () => {
+    const { participants, decisionLog } = createMemoryStore({ participants: [alice] });
+    let tasksDown = false;
+    let gapLogDown = true;
+    const tasks = { listActive: async () => (tasksDown ? Promise.reject(new Error("db down")) : [participantTask()]) };
+    const recordGap = async (gap) => (gapLogDown ? Promise.reject(new Error("x")) : decisionLog.recordGap(gap));
+    const engine = createTimeEngine({ participants, decisionLog: { ...decisionLog, recordGap }, tasks, actions: [recordingAction()] });
+    await engine.tick(new Date("2026-09-22T14:00:00.000Z"));
+    tasksDown = true;
+    expect((await engine.tick(new Date("2026-09-22T14:06:00.000Z"))).completed).toBe(false);
+    gapLogDown = false;
+    await engine.tick(new Date("2026-09-22T14:07:00.000Z"));
+    expect(decisionLog.gaps().map(({ from, to }) => [from.slice(11, 16), to.slice(11, 16)])).toEqual([["14:00", "14:02"]]);
+  });
+
   test("a gap without recordGap is only logged", async () => {
     const { participants, decisionLog } = createMemoryStore({ participants: [alice] });
     const { recordGap, ...withoutGap } = decisionLog;

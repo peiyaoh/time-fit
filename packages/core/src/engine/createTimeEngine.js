@@ -13,6 +13,7 @@ const MILLISECONDS_PER_MINUTE = 60_000;
 export function createTimeEngine(config) {
   const engine = resolveEngineConfig(config);
   let lastTick = null;
+  let gapReportedUntil = null;
   let inFlightTick = null;
   let timer = null;
   let running = false;
@@ -24,10 +25,11 @@ export function createTimeEngine(config) {
       return Object.freeze({ skipped: "in-flight" });
     }
     const tickTime = new Date(now);
-    inFlightTick = runTick(engine, lastTick, tickTime)
-      .then(({ summary, advanceLastTick }) => {
-        if (advanceLastTick) lastTick = tickTime;
-        return summary;
+    inFlightTick = runTick(engine, lastTick, tickTime, gapReportedUntil)
+      .then((result) => {
+        if (result.advanceLastTick) lastTick = tickTime;
+        gapReportedUntil = result.gapReportedUntil;
+        return result.summary;
       })
       .finally(() => {
         inFlightTick = null;

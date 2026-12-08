@@ -35,28 +35,30 @@ class TickAbort extends Error {
  * @param {object} engine          resolved engine config
  * @param {Date | null} lastTick   end of the previous successful window, in memory only
  * @param {Date} now
- * @returns {Promise<{ summary: Readonly<object>, advanceLastTick: boolean }>}
+ * @param {Date | null} gapReportedUntil  end of the missed time already reported by an earlier
+ *   failed tick, in memory only
+ * @returns {Promise<{ summary: Readonly<object>, advanceLastTick: boolean, gapReportedUntil: Date | null }>}
  */
-export async function runTick(engine, lastTick, now) {
+export async function runTick(engine, lastTick, now, gapReportedUntil) {
   const startedAt = performance.now();
   const tick = Object.freeze({ tickId: randomUUID(), now });
   const logger = bindLogger(engine.logger, { tickId: tick.tickId });
   if (lastTick !== null && now.getTime() <= lastTick.getTime()) {
     logger.warn("tick-clock-not-advanced", { now: now.toISOString(), lastTick: lastTick.toISOString() });
-    return { summary: summarize(tick, null, [], { completed: false, startedAt }), advanceLastTick: false };
+    return { summary: summarize(tick, null, [], { completed: false, startedAt }), advanceLastTick: false, gapReportedUntil };
   }
   const window = tickWindow(engine, lastTick, now);
-  await reportMissedWindow(engine, logger, lastTick, window, tick);
+  const reportedUntil = await reportMissedWindow(engine, logger, missedWindowStart(lastTick, gapReportedUntil), window, tick);
   try {
     const outcomes = await evaluateWindow(engine, tick, window, logger);
     const summary = summarize(tick, window, outcomes, { completed: true, startedAt });
     logger.info("tick-completed", summary);
-    return { summary, advanceLastTick: true };
+    return { summary, advanceLastTick: true, gapReportedUntil: reportedUntil };
   } catch (error) {
     if (!(error instanceof TickAbort)) throw error;
     logger.error("tick-failed", { stage: error.stage, error: describeError(error.cause) });
     const summary = summarize(tick, window, error.completedOutcomes, { completed: false, startedAt, failedStage: error.stage });
-    return { summary, advanceLastTick: false };
+    return { summary, advanceLastTick: false, gapReportedUntil: reportedUntil };
   }
 }
 
@@ -66,15 +68,26 @@ function tickWindow(engine, lastTick, now) {
   return Object.freeze({ from: new Date(from), to: new Date(now) });
 }
 
-async function reportMissedWindow(engine, logger, lastTick, window, tick) {
-  if (lastTick === null || lastTick.getTime() >= window.from.getTime()) return;
-  const gap = Object.freeze({ from: new Date(lastTick), to: new Date(window.from), tickId: tick.tickId });
+// While ticks keep failing, lastTick stays put and each tick's window starts later, so the
+// missed time grows. Starting after the part already reported records each stretch once.
+function missedWindowStart(lastTick, gapReportedUntil) {
+  if (lastTick === null) return null;
+  return gapReportedUntil !== null && gapReportedUntil.getTime() > lastTick.getTime() ? gapReportedUntil : lastTick;
+}
+
+/** @returns {Promise<Date | null>} the end of the missed time reported so far */
+async function reportMissedWindow(engine, logger, missedFrom, window, tick) {
+  if (missedFrom === null || missedFrom.getTime() >= window.from.getTime()) return missedFrom;
+  const gap = Object.freeze({ from: new Date(missedFrom), to: new Date(window.from), tickId: tick.tickId });
   logger.warn("scheduler-missed-window", { from: gap.from.toISOString(), to: gap.to.toISOString() });
-  if (typeof engine.decisionLog.recordGap !== "function") return;
+  if (typeof engine.decisionLog.recordGap !== "function") return gap.to;
   try {
     await engine.decisionLog.recordGap(gap);
+    return gap.to;
   } catch (error) {
+    // Not marked as reported, so the next tick records this stretch again.
     logger.error("decision-log-record-gap-failed", { error: describeError(error) });
+    return missedFrom;
   }
 }
 
