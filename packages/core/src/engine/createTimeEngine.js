@@ -1,5 +1,5 @@
 import { resolveEngineConfig } from "./config.js";
-import { describeError } from "./logging.js";
+import { bindLogger, describeError } from "./logging.js";
 import { runTick } from "./tick.js";
 
 const MILLISECONDS_PER_MINUTE = 60_000;
@@ -13,6 +13,7 @@ const MILLISECONDS_PER_MINUTE = 60_000;
  */
 export function createTimeEngine(config) {
   const engine = resolveEngineConfig(config);
+  const logger = bindLogger(engine.logger, {});
   let lastTick = null;
   let gapReportedUntil = null;
   let inFlightTick = null;
@@ -22,7 +23,7 @@ export function createTimeEngine(config) {
   async function tick(now = engine.clock.now()) {
     if (!(now instanceof Date) || Number.isNaN(now.getTime())) throw new TypeError("tick: now must be a valid Date");
     if (inFlightTick !== null) {
-      engine.logger.warn("tick-skipped-in-flight", { now: now.toISOString() });
+      logger.warn("tick-skipped-in-flight", { now: now.toISOString() });
       return Object.freeze({ skipped: "in-flight" });
     }
     const tickTime = new Date(now);
@@ -40,8 +41,10 @@ export function createTimeEngine(config) {
 
   function start() {
     if (running) return;
+    // Read first: a clock that throws here fails start() without leaving it marked as running.
+    const nowMs = engine.clock.now().getTime();
     running = true;
-    scheduleNextMinute(engine.clock.now().getTime());
+    scheduleNextMinute(nowMs);
   }
 
   async function stop() {
@@ -61,17 +64,21 @@ export function createTimeEngine(config) {
   }
 
   async function onMinuteBoundary(boundaryMs) {
-    const now = engine.clock.now();
-    scheduleNextMinute(now.getTime());
-    // Timers run on a monotonic clock, so one can fire before clock.now() reaches its boundary,
-    // and a clock stepped back is further behind still. The timer set above waits for the clock
-    // instead of ticking early.
-    if (now.getTime() < boundaryMs) return;
+    let rearmed = false;
     try {
+      const now = engine.clock.now();
+      scheduleNextMinute(now.getTime());
+      rearmed = true;
+      // Timers run on a monotonic clock, so one can fire before clock.now() reaches its boundary,
+      // and a clock stepped back is further behind still. The timer set above waits for the clock
+      // instead of ticking early.
+      if (now.getTime() < boundaryMs) return;
       await tick(now);
     } catch (error) {
-      // A bug inside tick must not kill the timer loop; the next minute tries again.
-      engine.logger.error("tick-crashed", { error: describeError(error) });
+      // A bug inside tick, or a clock that throws or returns a non-Date, must not kill the timer
+      // loop; the next minute tries again.
+      if (!rearmed) scheduleNextMinute(Number.NaN);
+      logger.error("tick-crashed", { error: describeError(error) });
     }
   }
 

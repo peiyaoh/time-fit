@@ -1,3 +1,5 @@
+import { boundError } from "../boundedError.js";
+
 /**
  * @typedef {object} Logger  structured logger port (ADR 0002)
  * @property {(event: string, fields: object) => void} debug
@@ -35,15 +37,16 @@ export function bindLogger(logger, boundFields) {
 }
 
 /**
- * Structured fields for an error: code, message, and stack when available. Never throws, since
- * callers are catch blocks: a thrown value that cannot be read is described by its type.
+ * Structured fields for an error: code, message, and stack when available, each bounded as ADR
+ * 0013 §6 requires. Never throws, since callers are catch blocks: a thrown value that cannot be
+ * read is described by its type.
  * @param {unknown} error
  * @param {string} [fallbackCode]
  * @returns {{ code: string, message: string, stack?: string }}
  */
 export function describeError(error, fallbackCode = "unexpected-error") {
   try {
-    return describeReadableError(error, fallbackCode);
+    return boundError(describeReadableError(error, fallbackCode));
   } catch {
     return { code: fallbackCode, message: `[unprintable ${typeof error}]` };
   }

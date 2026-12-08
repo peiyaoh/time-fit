@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { boundError } from "../boundedError.js";
 import { evaluateEligibility } from "../eligibility.js";
 import { computeDecisionId, decisionSubject } from "../identity.js";
 import { evaluatePrecondition } from "../precondition.js";
@@ -107,7 +106,7 @@ function takeSnapshot(engine, participant, logger) {
     logLateRejection(snapshot, logger);
     return snapshotFailure({ code: "snapshot-async", message: "snapshot returned a promise or other thenable; it must return its value synchronously" });
   } catch (error) {
-    return snapshotFailure(boundError(describeError(error, "snapshot-threw")));
+    return snapshotFailure(describeError(error, "snapshot-threw"));
   }
 }
 
@@ -119,7 +118,7 @@ function isThenable(value) {
 // The record does not wait for the promise. A rejection nobody handles would crash the process,
 // so it is handled here and logged, keeping its cause.
 function logLateRejection(thenable, logger) {
-  Promise.resolve(thenable).catch((error) => logger.debug("snapshot-async-rejected", { error: boundError(describeError(error)) }));
+  Promise.resolve(thenable).catch((error) => logger.debug("snapshot-async-rejected", { error: describeError(error) }));
 }
 
 // The failure marker obeys the same serialized-size cap as a snapshot (ADR 0003). Without its
