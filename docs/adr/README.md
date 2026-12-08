@@ -20,6 +20,7 @@ and an implementation is correct when every fixture passes.
 | [0011](0011-stage-e-integrations.md) | Injected integrations and database-free take-a-break |
 | [0012](0012-license-bsd-3-clause.md) | License is BSD 3-Clause (supersedes ADR 0007's MIT item) |
 | [0013](0013-pre-release-engine-contract-fixes.md) | Pre-release engine contract fixes (claim token per claim, failure drain, tasks-port window, page progress, JSON payloads, bounded errors; supersedes parts of ADR 0002) |
+| [0014](0014-engine-follow-ups.md) | Engine follow-ups (async snapshots, minute timer ticks at its boundary, failure reasons in markers and logs; supersedes ADR 0005's `start()` tick time) |
 
 **Status of all ADRs: Accepted (2026-09-22).** To change an accepted decision, add a new
 ADR that supersedes it. Do not rewrite an accepted ADR.

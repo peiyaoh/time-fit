@@ -102,10 +102,23 @@ function baseRecord({ engine, tick, point, identity }, availability) {
 function takeSnapshot(engine, participant) {
   if (engine.snapshot === null || participant === null) return undefined;
   try {
-    return capPayload(engine.snapshot(participant));
+    const snapshot = engine.snapshot(participant);
+    if (!isThenable(snapshot)) return capPayload(snapshot);
+    ignoreLateRejection(snapshot);
+    return snapshotFailure({ code: "snapshot-async", message: "snapshot returned a promise or other thenable; it must return its value synchronously" });
   } catch (error) {
     return snapshotFailure(boundError(describeError(error, "snapshot-threw")));
   }
+}
+
+// JSON.stringify turns a promise into {}, so an async snapshot would silently store an empty one.
+function isThenable(value) {
+  return typeof value?.then === "function";
+}
+
+// The record does not wait for the promise; a rejection nobody handles would crash the process.
+function ignoreLateRejection(thenable) {
+  Promise.resolve(thenable).catch(() => undefined);
 }
 
 // The failure marker obeys the same serialized-size cap as a snapshot (ADR 0003). Without its

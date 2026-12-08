@@ -87,6 +87,11 @@ createTimeEngine({
 // @ts-expect-error participant can be null
 createTimeEngine({ storage: store, preferenceResolver: async (participant) => ({ ok: true, value: participant.id }) });
 
+// A snapshot hook returns its value synchronously; the engine does not await it.
+createTimeEngine({ storage: store, snapshot: (participant) => ({ id: participant.id, steps: [1, 2] }) });
+// @ts-expect-error an async snapshot would be stored as snapshot-async, not its value
+createTimeEngine({ storage: store, snapshot: async (participant) => ({ id: participant.id }) });
+
 // @ts-expect-error no task source, directly or in storage
 createTimeEngine({ decisionLog: store.decisionLog });
 // @ts-expect-error a system task needs a time zone

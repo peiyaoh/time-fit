@@ -62,7 +62,9 @@ or failure result. See [task-spec ADR](../../docs/adr/0006-task-spec.md) and
 Supply `storage` with `participants.iterate({ cursor, limit })`, either static `tasks` or
 `tasks.listActive(at, { windowFrom })`, and `decisionLog.claim/complete/fail` (optional
 `recordGap`). You may override any of those ports directly. Optional ports are `clock`, `random`,
-`logger`, `preferenceResolver`, and `snapshot`. A tasks port that filters by an end date should
+`logger`, `preferenceResolver`, and `snapshot`. `snapshot(participant)` must return its value
+synchronously: one that returns a promise is recorded as `snapshotFailed` with code
+`snapshot-async`, so load the data it needs before the tick. A tasks port that filters by an end date should
 keep tasks whose `activeUntil` is after `windowFrom` (the start of the tick's evaluation window),
 not after `at`; otherwise an occurrence just before a task's end is skipped when the tick runs
 after it. The [ports ADR](../../docs/adr/0002-ports.md) and

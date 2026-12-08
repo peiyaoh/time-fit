@@ -1,4 +1,4 @@
-import { boundError } from "../boundedError.js";
+import { MAX_ERROR_MESSAGE_LENGTH, boundError, truncateText } from "../boundedError.js";
 import { describeError } from "./logging.js";
 
 /**
@@ -62,12 +62,19 @@ export function capPayload(payload) {
   let serialized;
   try {
     serialized = JSON.stringify(payload);
-  } catch {
-    // Circular or BigInt payloads cannot be stored; record that fact instead of the value.
-    return { unserializable: true };
+  } catch (error) {
+    // Circular or BigInt payloads cannot be stored; record that fact and why instead of the value.
+    return { unserializable: true, reason: serializationFailureReason(error) };
   }
   // undefined, functions, symbols, and toJSON() returning undefined have no JSON form.
   if (serialized === undefined) return undefined;
   const sizeBytes = Buffer.byteLength(serialized, "utf8");
   return sizeBytes > MAX_PAYLOAD_BYTES ? { truncated: true, sizeBytes } : JSON.parse(serialized);
+}
+
+// The first line of JSON.stringify's message names the problem ("Converting circular structure
+// to JSON", "Do not know how to serialize a BigInt"); later lines quote the payload's key path.
+function serializationFailureReason(error) {
+  const firstLine = describeError(error).message.split("\n", 1)[0];
+  return truncateText(firstLine, MAX_ERROR_MESSAGE_LENGTH);
 }

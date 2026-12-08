@@ -47,6 +47,41 @@ describe("evaluateEligibility (ADR 0001 §3)", () => {
   });
 });
 
+describe("participantIds lookup", () => {
+  const listed = (participantIds, id) => verdict({ eligibility: { participantIds } }, { ...participant, id }).eligible;
+
+  // Counts element reads so the test can tell one scan per list from one scan per participant.
+  function countingFrozenList(ids) {
+    const reads = { count: 0 };
+    const list = new Proxy(Object.freeze([...ids]), {
+      get(target, key, receiver) {
+        if (typeof key === "string" && /^\d+$/.test(key)) reads.count += 1;
+        return Reflect.get(target, key, receiver);
+      },
+    });
+    return { list, reads };
+  }
+
+  test("a frozen list is scanned once, however many participants it is checked against", () => {
+    const ids = Array.from({ length: 1_000 }, (_, i) => `p${i}`);
+    const { list, reads } = countingFrozenList(ids);
+    expect(["p0", "p999", "nobody", "p500"].map((id) => listed(list, id))).toEqual([true, true, false, true]);
+    expect(reads.count).toBe(ids.length);
+  });
+
+  test("each frozen list gets its own lookup", () => {
+    expect(listed(Object.freeze(["alice"]), "alice")).toBe(true);
+    expect(listed(Object.freeze(["bob"]), "alice")).toBe(false);
+  });
+
+  test("an unfrozen list is read as it is at each call", () => {
+    const ids = ["bob"];
+    expect(listed(ids, "alice")).toBe(false);
+    ids.push("alice");
+    expect(listed(ids, "alice")).toBe(true);
+  });
+});
+
 describe("evaluateEligibility guards", () => {
   test.each([
     ["missing task", { task: null, participant, scheduledAt }],
@@ -56,6 +91,13 @@ describe("evaluateEligibility guards", () => {
     ["participant without id", { task: task(), participant: { timeZone: "UTC" }, scheduledAt }],
   ])("rejects %s", (_label, input) => {
     expect(() => evaluateEligibility(input)).toThrow(TypeError);
+  });
+
+  test.each([
+    ["a string", "alice"],
+    ["a frozen object", Object.freeze({})],
+  ])("rejects participantIds given as %s instead of substring-matching or crashing", (_label, participantIds) => {
+    expect(() => verdict({ eligibility: { participantIds } })).toThrow("evaluateEligibility: eligibility.participantIds must be an array");
   });
 });
 

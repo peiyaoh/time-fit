@@ -51,3 +51,14 @@ stored in the decision record, so exact copies of the recipient's phone number o
 in it are replaced with `[recipient]`. This is exact matching only: a copy that differs in case
 or formatting, and any other provider text, is kept as received. The engine bounds the stored
 message to 1,024 characters.
+
+## One attempt per send
+
+`twilioSmsAction` and `mailjetEmailAction` call the provider once. A provider error, including a
+brief outage such as an HTTP 503, fails the decision for good. They do not retry because a
+failed or timed-out request does not prove that nothing was sent: the provider may have accepted
+the message before the error, and a retry would send it twice. The engine runs each decision's
+action at most once and never retries it
+([ADR 0004](../../docs/adr/0004-decision-record-identity-delivery.md) §6,
+[delivery guarantees](../../docs/guides/delivery-guarantees.md)). Failed sends are visible as
+`failed` decision records with the provider's error.

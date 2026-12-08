@@ -6,6 +6,7 @@ import { findDueOccurrences } from "../src/engine/schedule.js";
 import { tallyOutcomes } from "../src/engine/summary.js";
 import { bindLogger, describeError } from "../src/engine/logging.js";
 import { capPayload, invokeIsolated, normalizeActionResult } from "../src/engine/plugins.js";
+import { MAX_ERROR_MESSAGE_LENGTH, MAX_ERROR_STACK_LENGTH } from "../src/boundedError.js";
 import { NINE, alice, captureLogger, engineWith, participantTask, recordingAction } from "./support/engineKit.js";
 
 const counts = async (engine, now = NINE) => (await engine.tick(now)).counts;
@@ -255,6 +256,31 @@ describe("participants", () => {
     expect(Object.isFrozen(seen[0].profile)).toBe(true);
   });
 
+  test("a participant that cannot be cloned is logged with the clone error", async () => {
+    const people = [{ id: "", timeZone: "UTC" }, { id: "fn", timeZone: "UTC", callback: () => 1 }];
+    const participants = { iterate: async () => ({ items: people, nextCursor: null }) };
+    const capture = captureLogger();
+    const engine = createTimeEngine({ participants, decisionLog: createMemoryStore().decisionLog, tasks: [participantTask()], actions: [recordingAction()], logger: capture.logger });
+    expect(await counts(engine)).toMatchObject({ participantInvalid: 2 });
+    const invalid = capture.events.filter(({ event }) => event === "participant-invalid").map(({ fields }) => fields);
+    expect(invalid[0]).toEqual({ tickId: expect.any(String), participantId: "" });
+    expect(invalid[1]).toMatchObject({ participantId: "fn", error: { code: "participant-uncloneable", message: expect.stringContaining("could not be cloned") } });
+  });
+
+  test("a clone error message is bounded in the log", async () => {
+    // structuredClone reads getters and rethrows what they throw.
+    const person = { id: "getter", timeZone: "UTC", get profile() { throw new Error("m".repeat(5000)); } };
+    const participants = { iterate: async () => ({ items: [person], nextCursor: null }) };
+    const capture = captureLogger();
+    const engine = createTimeEngine({ participants, decisionLog: createMemoryStore().decisionLog, tasks: [participantTask()], actions: [recordingAction()], logger: capture.logger });
+    await engine.tick(NINE);
+    const { fields } = capture.events.find(({ event }) => event === "participant-invalid");
+    expect(fields.error.code).toBe("participant-uncloneable");
+    expect(fields.error.message).toHaveLength(MAX_ERROR_MESSAGE_LENGTH);
+    expect(fields.error.message.endsWith("…")).toBe(true);
+    expect(fields.error.stack.length).toBeLessThanOrEqual(MAX_ERROR_STACK_LENGTH);
+  });
+
   test("the participant cap stops iteration and is logged", async () => {
     const people = ["a", "b", "c"].map((id) => ({ id, timeZone: "UTC" }));
     const { engine, names } = engineWith({ participants: people, options: { maxParticipants: 2, pageSize: 1 } });
@@ -334,6 +360,34 @@ describe("participants", () => {
     const failing = engineWith({ snapshot: () => { throw new Error("nope"); } });
     await failing.engine.tick(NINE);
     expect(failing.store.decisionLog.records()[0].snapshot.snapshotFailed.code).toBe("snapshot-threw");
+  });
+
+  test.each([
+    ["an async function", async (participant) => ({ id: participant.id })],
+    ["a function returning a thenable", () => ({ then: (resolve) => resolve({ id: "alice" }) })],
+  ])("a snapshot from %s is recorded as snapshot-async and the decision still runs", async (_label, snapshot) => {
+    const { engine, store, calls } = engineWith({ snapshot });
+    expect((await engine.tick(NINE)).counts.completed).toBe(1);
+    const [record] = store.decisionLog.records();
+    expect(record.snapshot).toEqual({ snapshotFailed: { code: "snapshot-async", message: expect.stringContaining("synchronously") } });
+    expect(record.state).toBe("completed");
+    expect(calls).toHaveLength(1);
+  });
+
+  test("a rejected async snapshot does not surface as an unhandled rejection", async () => {
+    const unhandled = [];
+    const onUnhandled = (reason) => unhandled.push(reason);
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      const { engine, store } = engineWith({ snapshot: async () => { throw new Error("late"); } });
+      await engine.tick(NINE);
+      await new Promise((resolve) => setImmediate(resolve));
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(store.decisionLog.records()[0].snapshot.snapshotFailed.code).toBe("snapshot-async");
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
   });
 });
 
@@ -428,6 +482,26 @@ describe("plugins", () => {
     expect(contexts[0].timeZone).toBe("UTC");
   });
 
+  test("an unserializable delivery is stored with the serializer's reason", async () => {
+    const delivery = { list: [] };
+    delivery.list.push(delivery);
+    const action = { type: "record", execute: async () => ({ ok: true, delivery }) };
+    const { engine, store } = engineWith({ actions: [action] });
+    await engine.tick(NINE);
+    const [record] = store.decisionLog.records();
+    expect(record.state).toBe("completed");
+    expect(record.result.delivery).toEqual({ unserializable: true, reason: "Converting circular structure to JSON" });
+  });
+
+  test("a delivery whose toJSON throws an Error with a non-string message still completes", async () => {
+    const failure = new Error("x");
+    failure.message = 42;
+    const action = { type: "record", execute: async () => ({ ok: true, delivery: { toJSON: () => { throw failure; } } }) };
+    const { engine, store } = engineWith({ actions: [action] });
+    expect((await engine.tick(NINE)).counts.completed).toBe(1);
+    expect(store.decisionLog.records()[0]).toMatchObject({ state: "completed", result: { delivery: { unserializable: true, reason: "42" } } });
+  });
+
   test("a hanging action times out, is aborted, and records failed", async () => {
     let aborted = false;
     const hang = { type: "record", execute: (_p, ctx) => new Promise(() => ctx.signal.addEventListener("abort", () => { aborted = true; })) };
@@ -449,12 +523,15 @@ describe("plugins", () => {
     expect(normalizeActionResult({ ok: false, error: { code: "c" } })).toEqual({ ok: false, error: { code: "c", message: "" } });
     const circular = {};
     circular.self = circular;
-    expect(capPayload(circular)).toEqual({ unserializable: true });
+    expect(capPayload(circular)).toEqual({ unserializable: true, reason: "Converting circular structure to JSON" });
     expect(capPayload(undefined)).toBeUndefined();
     expect(capPayload(() => "f")).toBeUndefined();
     expect(capPayload(Symbol("s"))).toBeUndefined();
     expect(capPayload({ toJSON: () => undefined })).toBeUndefined();
-    expect(capPayload(10n)).toEqual({ unserializable: true });
+    expect(capPayload(10n)).toEqual({ unserializable: true, reason: "Do not know how to serialize a BigInt" });
+    expect(capPayload({ toJSON: () => { throw new Error(`first line ${"y".repeat(2000)}\nsecond line`); } }).reason).toHaveLength(MAX_ERROR_MESSAGE_LENGTH);
+    expect(capPayload({ toJSON: () => { throw new Error("bad\nquoted path"); } })).toEqual({ unserializable: true, reason: "bad" });
+    expect(capPayload({ toJSON: () => { throw Object.create(null); } })).toEqual({ unserializable: true, reason: "[unprintable object]" });
     expect(capPayload({ text: "x".repeat(9000) })).toEqual({ truncated: true, sizeBytes: 9011 });
     const original = { list: [1, { deep: true }] };
     const capped = capPayload(original);
@@ -525,6 +602,104 @@ describe("start / stop", () => {
     expect(calls).toHaveLength(1);
   });
 
+  test("a timer that fires before the clock reaches the boundary ticks at the boundary", async () => {
+    jest.useFakeTimers({ now: new Date("2026-09-22T08:59:30.000Z") });
+    let clockLagMs = 0;
+    const store = createMemoryStore({ participants: [alice] });
+    // A tasks port that takes timer time keeps the tick in flight past a 1 ms follow-up timer.
+    const tasks = { listActive: async () => { await new Promise((resolve) => setTimeout(resolve, 5)); return [participantTask()]; } };
+    const calls = [];
+    const capture = captureLogger();
+    const engine = createTimeEngine({
+      storage: store,
+      tasks,
+      actions: [recordingAction(calls)],
+      clock: { now: () => new Date(Date.now() - clockLagMs) },
+      logger: capture.logger,
+    });
+    engine.start();
+    clockLagMs = 1;
+    await jest.advanceTimersByTimeAsync(30_010);
+    expect(calls).toHaveLength(1);
+    const [record] = store.decisionLog.records();
+    expect(record).toMatchObject({ scheduledAt: "2026-09-22T09:00:00.000Z", evaluatedAt: "2026-09-22T09:00:00.000Z", latenessMs: 0 });
+    expect(capture.names()).not.toContain("tick-skipped-in-flight");
+    await jest.advanceTimersByTimeAsync(60_000);
+    const windows = capture.events.filter(({ event }) => event === "tick-completed").map(({ fields }) => fields.window);
+    expect(windows.at(-1)).toEqual({ from: "2026-09-22T09:00:00.000Z", to: "2026-09-22T09:01:00.000Z" });
+    expect(capture.names()).not.toContain("tick-skipped-in-flight");
+    await engine.stop();
+  });
+
+  test("a wall clock that runs slower than the timers still ticks at every minute boundary", async () => {
+    const startMs = new Date("2026-09-22T08:59:30.000Z").getTime();
+    jest.useFakeTimers({ now: startMs });
+    // 500 ppm slow: each timer fires about 30 ms before clock.now() reaches its boundary.
+    const { engine, events } = engineWith({ clock: { now: () => new Date(startMs + (Date.now() - startMs) * 0.9995) } });
+    engine.start();
+    await jest.advanceTimersByTimeAsync(60 * 60_000);
+    const nows = events.filter(({ event }) => event === "tick-completed").map(({ fields }) => fields.now);
+    expect(nows).toHaveLength(60);
+    expect(nows.filter((now) => !now.endsWith(":00.000Z"))).toEqual([]);
+    await engine.stop();
+  });
+
+  test("a late timer ticks at the current time and the next tick is at the following boundary", async () => {
+    jest.useFakeTimers({ now: new Date("2026-09-22T08:59:30.000Z") });
+    let clockLeadMs = 0;
+    const { engine, events } = engineWith({ clock: { now: () => new Date(Date.now() + clockLeadMs) } });
+    engine.start();
+    clockLeadMs = 250;
+    await jest.advanceTimersByTimeAsync(30_000);
+    clockLeadMs = 0;
+    await jest.advanceTimersByTimeAsync(60_000);
+    const nows = events.filter(({ event }) => event === "tick-completed").map(({ fields }) => fields.now);
+    expect(nows).toEqual(["2026-09-22T09:00:00.250Z", "2026-09-22T09:01:00.000Z"]);
+    await engine.stop();
+  });
+
+  test("a clock stepped back past the tolerance is trusted, so nothing is sent early", async () => {
+    jest.useFakeTimers({ now: new Date("2026-09-22T08:59:30.000Z") });
+    let clockOffsetMs = 0;
+    const { engine, store, events } = engineWith({ clock: { now: () => new Date(Date.now() + clockOffsetMs) } });
+    engine.start();
+    clockOffsetMs = -3_600_000;
+    await jest.advanceTimersByTimeAsync(30_000);
+    expect(store.decisionLog.records()).toEqual([]);
+    await jest.advanceTimersByTimeAsync(60_000);
+    const nows = events.filter(({ event }) => event === "tick-completed").map(({ fields }) => fields.now);
+    expect(nows).toEqual(["2026-09-22T08:00:00.000Z", "2026-09-22T08:01:00.000Z"]);
+    await engine.stop();
+  });
+
+  test("an invalid clock reading crashes one tick and the timer recovers at the next minute", async () => {
+    jest.useFakeTimers({ now: new Date("2026-09-22T08:59:30.000Z") });
+    let clockValid = true;
+    const { engine, events, names } = engineWith({ clock: { now: () => (clockValid ? new Date() : new Date(Number.NaN)) } });
+    engine.start();
+    clockValid = false;
+    await jest.advanceTimersByTimeAsync(30_000);
+    clockValid = true;
+    await jest.advanceTimersByTimeAsync(120_000);
+    expect(names().filter((name) => name === "tick-crashed")).toHaveLength(1);
+    const nows = events.filter(({ event }) => event === "tick-completed").map(({ fields }) => fields.now);
+    expect(nows).toEqual(["2026-09-22T09:01:00.000Z", "2026-09-22T09:02:00.000Z"]);
+    await engine.stop();
+  });
+
+  test("start with an invalid clock reading retries a minute later", async () => {
+    jest.useFakeTimers({ now: new Date("2026-09-22T08:59:30.000Z") });
+    let clockValid = false;
+    const { engine, events, names } = engineWith({ clock: { now: () => (clockValid ? new Date() : new Date(Number.NaN)) } });
+    engine.start();
+    clockValid = true;
+    await jest.advanceTimersByTimeAsync(90_000);
+    expect(names()).not.toContain("tick-crashed");
+    const nows = events.filter(({ event }) => event === "tick-completed").map(({ fields }) => fields.now);
+    expect(nows).toEqual(["2026-09-22T09:00:30.000Z", "2026-09-22T09:01:00.000Z"]);
+    await engine.stop();
+  });
+
   test("a crashing tick is logged and the loop continues", async () => {
     jest.useFakeTimers({ now: new Date("2026-09-22T08:59:59.000Z") });
     const { participants } = createMemoryStore({ participants: [alice] });
@@ -576,5 +751,7 @@ describe("small engine helpers", () => {
     stackless.stack = undefined;
     expect(describeError(stackless)).toEqual({ code: "unexpected-error", message: "s" });
     expect(describeError(42, "fallback")).toEqual({ code: "fallback", message: "42" });
+    expect(describeError(Object.create(null))).toEqual({ code: "unexpected-error", message: "[unprintable object]" });
+    expect(describeError(Object.assign(new Error("m"), { message: 42 }))).toMatchObject({ message: "42" });
   });
 });

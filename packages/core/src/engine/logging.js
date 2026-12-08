@@ -42,9 +42,20 @@ export function bindLogger(logger, boundFields) {
 export function describeError(error, fallbackCode = "unexpected-error") {
   if (error instanceof Error) {
     const code = typeof error.code === "string" ? error.code : fallbackCode;
-    return { code, message: error.message, ...(error.stack === undefined ? {} : { stack: error.stack }) };
+    const message = typeof error.message === "string" ? error.message : printThrownValue(error.message);
+    return { code, message, ...(error.stack === undefined ? {} : { stack: error.stack }) };
   }
-  return { code: fallbackCode, message: String(error) };
+  return { code: fallbackCode, message: printThrownValue(error) };
+}
+
+// String() itself throws for values such as Object.create(null), and a catch block that calls
+// describeError must not throw in turn.
+function printThrownValue(value) {
+  try {
+    return String(value);
+  } catch {
+    return `[unprintable ${typeof value}]`;
+  }
 }
 
 function safeLog(logger, level, event, fields) {
