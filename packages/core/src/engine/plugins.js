@@ -1,4 +1,4 @@
-import { MAX_ERROR_MESSAGE_LENGTH, boundError, truncateText } from "../boundedError.js";
+import { boundError } from "../boundedError.js";
 import { describeError } from "./logging.js";
 
 /**
@@ -74,7 +74,7 @@ export function capPayload(payload) {
 
 // The first line of JSON.stringify's message names the problem ("Converting circular structure
 // to JSON", "Do not know how to serialize a BigInt"); later lines quote the payload's key path.
+// describeError has already bounded the message.
 function serializationFailureReason(error) {
-  const firstLine = describeError(error).message.split("\n", 1)[0];
-  return truncateText(firstLine, MAX_ERROR_MESSAGE_LENGTH);
+  return describeError(error).message.split("\n", 1)[0];
 }

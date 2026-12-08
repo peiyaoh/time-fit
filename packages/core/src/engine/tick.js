@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { boundError } from "../boundedError.js";
+import { truncateText } from "../boundedError.js";
 import { isValidTimeZone } from "../timeZone.js";
 import { validateTaskSet } from "../taskSpec.js";
 import { processDecision } from "./decision.js";
@@ -202,7 +202,7 @@ async function evaluateParticipant(tickContext, tasks, raw) {
   const intake = intakeParticipant(raw);
   if (!intake.ok) {
     const event = intake.reason === "participantInvalidTimezone" ? "participant-invalid-timezone" : "participant-invalid";
-    logger.debug(event, { participantId: raw?.id, ...(intake.error === undefined ? {} : { error: intake.error }) });
+    logger.debug(event, { ...participantIdLogFields(raw), ...(intake.error === undefined ? {} : { error: intake.error }) });
     return [intake.reason];
   }
   const outcomes = [];
@@ -210,6 +210,13 @@ async function evaluateParticipant(tickContext, tasks, raw) {
     outcomes.push(...(await evaluateSubject(tickContext, task, intake.participant, intake.participant.timeZone)));
   }
   return outcomes;
+}
+
+// A rejected row's id is whatever the port returned: possibly a whole object or a huge string.
+function participantIdLogFields(raw) {
+  const id = raw?.id;
+  if (typeof id === "string") return { participantId: truncateText(id, MAX_PARTICIPANT_ID_LENGTH) };
+  return { participantId: null, participantIdType: id === null ? "null" : typeof id };
 }
 
 // Copies at intake so plugins and records never hold references the app still mutates.
@@ -221,7 +228,7 @@ function intakeParticipant(raw) {
     return { ok: true, participant: deepFreeze(structuredClone(raw)) };
   } catch (error) {
     // structuredClone rejects functions and other non-data values; such a participant is not usable data.
-    return { ok: false, reason: "participantInvalid", error: boundError(describeError(error, "participant-uncloneable")) };
+    return { ok: false, reason: "participantInvalid", error: describeError(error, "participant-uncloneable") };
   }
 }
 

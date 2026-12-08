@@ -24,8 +24,11 @@ ID. Warning and error events can include capped condition evidence and error mes
 must keep evidence free of personal data. Configure the application logger and its retention/access
 controls accordingly; plugin errors may include stack traces. A participant that cannot be copied is
 logged at debug level as `participant-invalid` with the copy error, whose message can quote the
-offending value, such as a function's source text or a Symbol's description. Error codes, messages,
-and stacks the engine stores or logs are bounded (128, 1,024, and 4,096 characters; see
+offending value, such as a function's source text or a Symbol's description. A row rejected for
+its id logs at most the first 256 characters of a string id, and only the type of any other id. A
+preference resolver's returned error code and message are logged at debug level as
+`preference-unresolved`.
+Error codes, messages, and stacks the engine stores or logs are bounded (128, 1,024, and 4,096 characters; see
 [ADR 0013](../adr/0013-pre-release-engine-contract-fixes.md)). The supplied Twilio and Mailjet
 actions replace exact copies of the recipient's phone number or email address in provider error
 messages with `[recipient]`. Other provider text, and recipient copies that differ in case or

@@ -6,7 +6,7 @@ import { findDueOccurrences } from "../src/engine/schedule.js";
 import { tallyOutcomes } from "../src/engine/summary.js";
 import { bindLogger, describeError } from "../src/engine/logging.js";
 import { capPayload, invokeIsolated, normalizeActionResult } from "../src/engine/plugins.js";
-import { MAX_ERROR_MESSAGE_LENGTH, MAX_ERROR_STACK_LENGTH } from "../src/boundedError.js";
+import { MAX_ERROR_CODE_LENGTH, MAX_ERROR_MESSAGE_LENGTH, MAX_ERROR_STACK_LENGTH } from "../src/boundedError.js";
 import { NINE, alice, captureLogger, engineWith, participantTask, recordingAction } from "./support/engineKit.js";
 
 const counts = async (engine, now = NINE) => (await engine.tick(now)).counts;
@@ -69,6 +69,19 @@ describe("tick failure handling", () => {
     const summary = await engine.tick(NINE);
     expect(summary).toMatchObject({ completed: false, failedStage: "participants" });
     expect(summary.counts.completed).toBe(1);
+  });
+
+  test("a port error is bounded before it is logged", async () => {
+    const huge = Object.assign(new Error("m".repeat(200_000)), { code: "c".repeat(500) });
+    const decisionLog = { ...createMemoryStore().decisionLog, claim: async () => Promise.reject(huge) };
+    const { participants } = createMemoryStore({ participants: [alice] });
+    const capture = captureLogger();
+    const engine = createTimeEngine({ decisionLog, participants, tasks: [participantTask()], actions: [recordingAction()], logger: capture.logger });
+    await engine.tick(NINE);
+    const { error } = capture.events.find(({ event }) => event === "decision-claim-failed").fields;
+    expect(error.code).toHaveLength(MAX_ERROR_CODE_LENGTH);
+    expect(error.message).toHaveLength(MAX_ERROR_MESSAGE_LENGTH);
+    expect(error.stack.length).toBeLessThanOrEqual(MAX_ERROR_STACK_LENGTH);
   });
 
   test("claim failure skips execution; finalize failure is counted", async () => {
@@ -270,6 +283,29 @@ describe("participants", () => {
     expect(engine).toBeDefined();
     expect(await counts(custom)).toMatchObject({ participantInvalid: 2, completed: 1 });
     expect(Object.isFrozen(seen[0].profile)).toBe(true);
+  });
+
+  test("an invalid participant id is logged only as a bounded string", async () => {
+    const longId = "x".repeat(10_000);
+    const { engine, events } = engineOverRawParticipants([
+      { id: longId, timeZone: "UTC" },
+      { id: { nested: { record: true } }, timeZone: "UTC" },
+      { id: 7n, timeZone: "UTC" },
+      { id: null, timeZone: "UTC" },
+      { timeZone: "UTC" },
+      { id: "tz-bad", timeZone: "Not/AZone" },
+    ]);
+    expect(await counts(engine)).toMatchObject({ participantInvalid: 5, participantInvalidTimezone: 1 });
+    const logged = events.filter(({ event }) => event === "participant-invalid").map(({ fields: { tickId, ...rest } }) => rest);
+    expect(logged).toStrictEqual([
+      { participantId: `${"x".repeat(255)}…` },
+      { participantId: null, participantIdType: "object" },
+      { participantId: null, participantIdType: "bigint" },
+      { participantId: null, participantIdType: "null" },
+      { participantId: null, participantIdType: "undefined" },
+    ]);
+    const timeZoneEvent = events.find(({ event }) => event === "participant-invalid-timezone");
+    expect(timeZoneEvent.fields).toStrictEqual({ tickId: expect.any(String), participantId: "tz-bad" });
   });
 
   test("a participant that cannot be cloned is logged with the clone error", async () => {
@@ -485,6 +521,34 @@ describe("preference checkpoints", () => {
     expect(summary.counts).toMatchObject({ completed: 1, preferenceUnresolved: 3 });
     expect(store.decisionLog.records()[0]).toMatchObject({ participantId: "alice", scheduledAt: NINE.toISOString() });
     expect(requests[0]).toEqual({ participantId: "alice", request: { taskId: "walk-prompt", checkpointId: "wake", preference: "wakeupTime" }, localDate: "2026-09-22" });
+  });
+
+  test("an unresolved preference logs a bounded code and message and drops the resolver's other fields", async () => {
+    const resolver = async (participant) => {
+      if (participant.id === "huge") return { ok: false, error: { code: "c".repeat(500), message: "m".repeat(200_000), stack: "at resolver", extra: { secret: 1 } } };
+      return { ok: true, value: "7am" };
+    };
+    const people = ["huge", "junk"].map((id) => ({ id, timeZone: "UTC" }));
+    const { engine, events } = engineWith({ participants: people, tasks: [task], preferenceResolver: resolver });
+    await engine.tick(NINE);
+    const errors = events.filter(({ event }) => event === "preference-unresolved").map(({ fields }) => fields.error);
+    expect(errors).toStrictEqual([
+      { code: `${"c".repeat(MAX_ERROR_CODE_LENGTH - 1)}…`, message: `${"m".repeat(MAX_ERROR_MESSAGE_LENGTH - 1)}…` },
+      { code: "invalid-preference-result" },
+    ]);
+  });
+
+  test("an unreadable resolver error is counted as unresolved without failing the tick", async () => {
+    const resolver = async (participant) => {
+      if (participant.id === "getter") return { ok: false, error: { get code() { throw new Error("x"); } } };
+      if (participant.id === "tostring") return { ok: false, error: { code: "x", message: { toString() { throw new Error("x"); } } } };
+      return { ok: true, value: "08:45" };
+    };
+    const people = ["getter", "tostring", "alice"].map((id) => ({ id, timeZone: "UTC" }));
+    const { engine, events } = engineWith({ participants: people, tasks: [task], preferenceResolver: resolver });
+    expect((await engine.tick(NINE)).counts).toMatchObject({ preferenceUnresolved: 2, completed: 1 });
+    const errors = events.filter(({ event }) => event === "preference-unresolved").map(({ fields }) => fields.error);
+    expect(errors).toStrictEqual([{ code: "invalid-preference-result" }, { code: "invalid-preference-result" }]);
   });
 });
 
@@ -716,20 +780,6 @@ describe("start / stop", () => {
     await engine.stop();
   });
 
-  test("an invalid clock reading crashes one tick and the timer recovers at the next minute", async () => {
-    jest.useFakeTimers({ now: new Date("2026-09-22T08:59:30.000Z") });
-    let clockValid = true;
-    const { engine, events, names } = engineWith({ clock: { now: () => (clockValid ? new Date() : new Date(Number.NaN)) } });
-    engine.start();
-    clockValid = false;
-    await jest.advanceTimersByTimeAsync(30_000);
-    clockValid = true;
-    await jest.advanceTimersByTimeAsync(120_000);
-    expect(names().filter((name) => name === "tick-crashed")).toHaveLength(1);
-    expect(tickTimes(events)).toEqual(["2026-09-22T09:01:00.000Z", "2026-09-22T09:02:00.000Z"]);
-    await engine.stop();
-  });
-
   test("start with an invalid clock reading retries a minute later", async () => {
     jest.useFakeTimers({ now: new Date("2026-09-22T08:59:30.000Z") });
     let clockValid = false;
@@ -740,6 +790,87 @@ describe("start / stop", () => {
     expect(names()).not.toContain("tick-crashed");
     expect(tickTimes(events)).toEqual(["2026-09-22T09:00:30.000Z", "2026-09-22T09:01:00.000Z"]);
     await engine.stop();
+  });
+
+  test.each([
+    ["throws", () => { throw new Error("ntp down"); }, "ntp down"],
+    ["returns a number", () => Date.now(), "tick: now must be a valid Date"],
+    ["returns an invalid Date", () => new Date(Number.NaN), "tick: now must be a valid Date"],
+  ])("a clock that %s at one boundary crashes that tick and the timer recovers at the next minute", async (_label, badNow, message) => {
+    jest.useFakeTimers({ now: new Date("2026-09-22T08:59:30.000Z") });
+    let clockBroken = false;
+    const { engine, events } = engineWith({ clock: { now: () => (clockBroken ? badNow() : new Date()) } });
+    engine.start();
+    clockBroken = true;
+    await jest.advanceTimersByTimeAsync(30_000);
+    clockBroken = false;
+    await jest.advanceTimersByTimeAsync(120_000);
+    const crashes = events.filter(({ event }) => event === "tick-crashed");
+    expect(crashes).toHaveLength(1);
+    expect(crashes[0].fields.error.message).toContain(message);
+    expect(tickTimes(events)).toEqual(["2026-09-22T09:01:00.000Z", "2026-09-22T09:02:00.000Z"]);
+    await engine.stop();
+  });
+
+  test("a Date-like clock reading is retried once a minute, not every millisecond", async () => {
+    jest.useFakeTimers({ now: new Date("2026-09-22T08:59:30.000Z") });
+    const { engine, names } = engineWith({ clock: { now: () => ({ getTime: () => Infinity }) } });
+    engine.start();
+    await jest.advanceTimersByTimeAsync(150_000);
+    expect(names().filter((name) => name === "tick-crashed")).toHaveLength(2);
+    await engine.stop();
+  });
+
+  test("start with a clock that throws fails, and a later start runs the timer", async () => {
+    jest.useFakeTimers({ now: new Date("2026-09-22T08:59:30.000Z") });
+    let clockBroken = true;
+    const { engine, events } = engineWith({ clock: { now: () => { if (clockBroken) throw new Error("ntp down"); return new Date(); } } });
+    expect(() => engine.start()).toThrow("ntp down");
+    clockBroken = false;
+    engine.start();
+    await jest.advanceTimersByTimeAsync(30_000);
+    expect(tickTimes(events)).toEqual(["2026-09-22T09:00:00.000Z"]);
+    await engine.stop();
+  });
+
+  test("a logger that throws while reporting a crashed tick leaves no unhandled rejection", async () => {
+    jest.useFakeTimers({ now: new Date("2026-09-22T08:59:59.000Z"), doNotFake: ["setImmediate"] });
+    const unhandled = [];
+    const onUnhandled = (reason) => unhandled.push(reason);
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      const infos = [];
+      const logger = { debug() {}, info: (event, fields) => infos.push({ event, fields }), warn() { throw new Error("sink down"); }, error() { throw new Error("sink down"); } };
+      let crash = true;
+      const { participants } = createMemoryStore({ participants: [alice] });
+      const decisionLog = { claim: async () => ({ claimed: true }), complete: async () => ({ applied: true }), fail: async () => ({ applied: true }) };
+      const tasks = [participantTask({ checkpoints: [{ id: "every-minute", cron: "* * * * *" }], outcomes: [{ id: "a", probability: 0.5, action: null }, { id: "b", probability: 0.5, action: null }] })];
+      // An out-of-range draw makes randomize throw: a bug inside tick, which tick-crashed reports.
+      const engine = createTimeEngine({ participants, decisionLog, tasks, random: () => (crash ? 5 : 0.1), clock: { now: () => new Date() }, logger });
+      engine.start();
+      await jest.advanceTimersByTimeAsync(1_000);
+      // A rejection nobody handles is reported after the current macrotask.
+      await new Promise((resolve) => setImmediate(resolve));
+      crash = false;
+      await jest.advanceTimersByTimeAsync(60_000);
+      expect(infos.map(({ event }) => event)).toEqual(["tick-completed"]);
+      expect(unhandled).toEqual([]);
+      await engine.stop();
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  });
+
+  test("a logger that throws cannot turn a skipped tick into a rejection", async () => {
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    const slow = { type: "record", execute: async () => { await gate; return { ok: true }; } };
+    const throwingWarn = { ...captureLogger().logger, warn() { throw new Error("sink down"); } };
+    const { engine } = engineWith({ actions: [slow], logger: throwingWarn });
+    const pending = engine.tick(NINE);
+    await expect(engine.tick(new Date("2026-09-22T09:01:00.000Z"))).resolves.toEqual({ skipped: "in-flight" });
+    release();
+    await pending;
   });
 
   test("a crashing tick is logged and the loop continues", async () => {
@@ -818,5 +949,10 @@ describe("small engine helpers", () => {
     revoke();
     expect(describeError(new UnreadableMessageError())).toEqual({ code: "unexpected-error", message: "[unprintable object]" });
     expect(describeError(revoked)).toEqual({ code: "unexpected-error", message: "[unprintable object]" });
+    const long = Object.assign(new Error("m".repeat(5_000)), { code: "c".repeat(500) });
+    const bounded = describeError(long);
+    expect([bounded.code.length, bounded.message.length]).toEqual([MAX_ERROR_CODE_LENGTH, MAX_ERROR_MESSAGE_LENGTH]);
+    expect(bounded.stack).toHaveLength(MAX_ERROR_STACK_LENGTH);
+    expect(describeError("s".repeat(5_000)).message).toHaveLength(MAX_ERROR_MESSAGE_LENGTH);
   });
 });

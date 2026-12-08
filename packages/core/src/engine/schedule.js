@@ -1,4 +1,5 @@
 import { LOCAL_TIME_PATTERN, checkpointKind, localDatesForWindow, occurrences } from "../checkpoint.js";
+import { boundError } from "../boundedError.js";
 import { invokeIsolated } from "./plugins.js";
 
 /**
@@ -65,10 +66,22 @@ async function resolvePreferenceTimes(checkpoint, input) {
       entries.push([localDate, result.value]);
     } else {
       outcomes.push("preferenceUnresolved");
-      logger.debug("preference-unresolved", { ...request, localDate, error: result?.error ?? { code: "invalid-preference-result" } });
+      logger.debug("preference-unresolved", { ...request, localDate, error: unresolvedPreferenceError(result) });
     }
   }
   return { resolvedTimes: Object.fromEntries(entries), outcomes };
+}
+
+// A resolver's returned error keeps only its declared, bounded code and message (ADR 0013 §6). It is
+// plugin data, so a getter or toString that throws must not crash the tick (ADR 0003).
+function unresolvedPreferenceError(result) {
+  try {
+    const error = result?.error;
+    if (typeof error?.code === "string") return boundError({ code: error.code, message: error.message });
+  } catch {
+    // Unreadable: reported like any other malformed result.
+  }
+  return { code: "invalid-preference-result" };
 }
 
 function isResolvedTime(result) {
