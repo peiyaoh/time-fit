@@ -43,6 +43,9 @@ jobs:
       - name: Check published candidate dependencies and imports
         run: node scripts/check-core-dependencies.mjs
 
+      - name: Check that only published candidates can be published
+        run: node scripts/check-private-workspaces.mjs
+
       - name: Check published dependency licenses
         run: yarn check:licenses
 

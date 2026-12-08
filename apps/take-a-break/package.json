@@ -1,6 +1,7 @@
 {
   "name": "take-a-break",
   "version": "1.0.0",
+  "private": true,
   "main": "index.js",
   "license": "BSD-3-Clause",
   "type": "module",
