@@ -238,6 +238,74 @@ describe("dynamic tasks", () => {
   });
 });
 
+describe("task-invalid logging", () => {
+  test("a rejected task's id and error are logged in bounded form", async () => {
+    const { decisionLog, participants } = createMemoryStore({ participants: [alice] });
+    const longField = `f${"x".repeat(5_000)}`;
+    const specs = [
+      { ...participantTask(), id: { whole: "record" } },
+      { ...participantTask(), id: `t${"x".repeat(10_000)}` },
+      { ...participantTask(), id: "typo", [longField]: 1 },
+      participantTask(),
+      participantTask(),
+    ];
+    const capture = captureLogger();
+    const engine = createTimeEngine({ participants, decisionLog, tasks: { listActive: async () => specs }, actions: [recordingAction()], logger: capture.logger });
+    expect((await engine.tick(NINE)).counts).toMatchObject({ taskRejected: 4, completed: 1 });
+    const logged = capture.events.filter(({ event }) => event === "task-invalid").map(({ fields: { tickId, ...rest } }) => rest);
+    expect(logged[0]).toStrictEqual({ taskId: null, taskIdType: "object", error: { code: "invalid-id", message: expect.any(String) } });
+    expect(logged[1].taskId).toHaveLength(128);
+    expect(logged[2]).toMatchObject({ taskId: "typo", error: { code: "unknown-field" } });
+    expect(logged[2].error.message).toHaveLength(MAX_ERROR_MESSAGE_LENGTH);
+    expect(logged[2].error).not.toHaveProperty("details");
+    expect(logged[3]).toStrictEqual({ taskId: "walk-prompt", error: { code: "duplicate-task-id", message: 'task id "walk-prompt" appears more than once' } });
+  });
+
+  test.each([
+    ["a message with no string form", () => ({ ok: false, error: { code: "c", message: Object.create(null) } }), "params rejected"],
+    ["a message whose toString throws", () => ({ ok: false, error: { code: "c", message: { toString() { throw new Error("x"); } } } }), "params rejected"],
+  ])("a plugin validate() with %s rejects only its task", async (_label, validate, message) => {
+    const { decisionLog, participants } = createMemoryStore({ participants: [alice] });
+    const strict = { type: "strict", validate, execute: async () => ({ ok: true }) };
+    const specs = [participantTask({ id: "strict", outcomes: [{ id: "n", probability: 1, action: { type: "strict" } }] }), participantTask()];
+    const capture = captureLogger();
+    const engine = createTimeEngine({ participants, decisionLog, tasks: { listActive: async () => specs }, actions: [recordingAction(), strict], logger: capture.logger });
+    expect((await engine.tick(NINE)).counts).toMatchObject({ taskRejected: 1, completed: 1 });
+    const { fields } = capture.events.find(({ event }) => event === "task-invalid");
+    expect(fields.error).toMatchObject({ code: "plugin-params-invalid", message });
+  });
+
+  test("a rejected task's error details keep numbers and booleans", async () => {
+    const { decisionLog, participants } = createMemoryStore({ participants: [alice] });
+    const specs = [
+      participantTask({ id: "numbered", checkpoints: [{ id: 5, time: "09:00" }] }),
+      participantTask({ id: "flagged", checkpoints: [{ id: true, time: "09:00" }] }),
+      participantTask(),
+    ];
+    const capture = captureLogger();
+    const engine = createTimeEngine({ participants, decisionLog, tasks: { listActive: async () => specs }, actions: [recordingAction()], logger: capture.logger });
+    await engine.tick(NINE);
+    const details = capture.events.filter(({ event }) => event === "task-invalid").map(({ fields }) => fields.error.details);
+    expect(details).toMatchObject([{ id: 5 }, { id: true }]);
+  });
+
+  test("a rejected task's error details keep only bounded strings", async () => {
+    const { decisionLog, participants } = createMemoryStore({ participants: [alice] });
+    const strict = { type: "strict", validate: () => ({ ok: false, error: { code: "bad-params", message: "no", extra: { big: true } } }), execute: async () => ({ ok: true }) };
+    const longKey = `k${"x".repeat(5_000)}`;
+    const specs = [
+      participantTask({ id: "dated", outcomes: [{ id: "n", probability: 1, action: { type: "record", [longKey]: new Date(0) } }] }),
+      participantTask({ id: "strict", outcomes: [{ id: "n", probability: 1, action: { type: "strict" } }] }),
+    ];
+    const capture = captureLogger();
+    const engine = createTimeEngine({ participants, decisionLog, tasks: { listActive: async () => specs }, actions: [recordingAction(), strict], logger: capture.logger });
+    await engine.tick(NINE);
+    const [dated, strictLog] = capture.events.filter(({ event }) => event === "task-invalid").map(({ fields }) => fields);
+    expect(dated.error.details.path).toHaveLength(MAX_ERROR_MESSAGE_LENGTH);
+    expect(strictLog.error).toStrictEqual({ code: "plugin-params-invalid", message: "no", details: { location: "outcomes[0].action", type: "strict" } });
+  });
+});
+
 describe("task ordering", () => {
   test("equal priorities run in id order", async () => {
     const calls = [];
@@ -334,6 +402,48 @@ describe("participants", () => {
     expect(await counts(engine)).toMatchObject({ participantInvalid: 1, completed: 1 });
     const { fields } = events.find(({ event }) => event === "participant-invalid");
     expect(fields).toMatchObject({ participantId: "unreadable", error: { code: "participant-uncloneable" } });
+  });
+
+  test("a participant whose id getter throws is counted as invalid without failing the tick", async () => {
+    const lazy = { get id() { throw new Error("lazy load failed"); }, timeZone: "UTC" };
+    const { engine, events } = engineOverRawParticipants([lazy, alice]);
+    expect(await counts(engine)).toMatchObject({ participantInvalid: 1, completed: 1 });
+    const { fields } = events.find(({ event }) => event === "participant-invalid");
+    expect(fields).toMatchObject({ participantId: null, participantIdType: "unreadable", error: { message: "lazy load failed" } });
+  });
+
+  test("a participant's id is read once, so a getter that changes it cannot pass validation and then fail eligibility", async () => {
+    let reads = 0;
+    const shifting = { get id() { reads += 1; return reads === 1 ? "shifting" : { not: "a string" }; }, timeZone: "UTC" };
+    const { decisionLog } = createMemoryStore();
+    const engine = createTimeEngine({
+      participants: { iterate: async () => ({ items: [shifting, alice], nextCursor: null }) },
+      decisionLog,
+      tasks: [participantTask({ eligibility: { participantIds: ["shifting", "alice"] } })],
+      actions: [recordingAction()],
+    });
+    expect(await counts(engine)).toMatchObject({ completed: 2 });
+    expect(decisionLog.records().map(({ participantId }) => participantId).sort()).toEqual(["alice", "shifting"]);
+    expect(reads).toBe(1);
+  });
+
+  test("a participant's time zone is read once, so a getter cannot fail the check and then pass", async () => {
+    let reads = 0;
+    const flip = { id: "flip", get timeZone() { reads += 1; return reads === 1 ? "Bad/Zone" : "UTC"; } };
+    const { engine } = engineOverRawParticipants([flip, alice]);
+    expect(await counts(engine)).toMatchObject({ participantInvalidTimezone: 1, completed: 1 });
+    expect(reads).toBe(1);
+  });
+
+  test("a class instance whose id is a prototype getter is counted as invalid, not a failed tick", async () => {
+    class Entity {
+      constructor(id) { this._id = id; this.timeZone = "UTC"; }
+      get id() { return this._id; }
+    }
+    const { engine, events } = engineOverRawParticipants([new Entity("entity"), alice]);
+    expect(await counts(engine)).toMatchObject({ participantInvalid: 1, completed: 1 });
+    const { fields } = events.find(({ event }) => event === "participant-invalid");
+    expect(fields).toMatchObject({ participantId: null, participantIdType: "undefined" });
   });
 
   test("the participant cap stops iteration and is logged", async () => {
@@ -540,15 +650,27 @@ describe("preference checkpoints", () => {
 
   test("an unreadable resolver error is counted as unresolved without failing the tick", async () => {
     const resolver = async (participant) => {
+      if (participant.id === "value") return { ok: true, get value() { throw new Error("x"); } };
+      if (participant.id === "codeflip") return { ok: false, error: { get code() { codeReads += 1; return codeReads === 1 ? "first" : "second"; }, message: "m" } };
+      if (participant.id === "shifting") return { ok: true, get value() { shiftingReads += 1; if (shiftingReads > 1) throw new Error("read again"); return "08:45"; } };
       if (participant.id === "getter") return { ok: false, error: { get code() { throw new Error("x"); } } };
       if (participant.id === "tostring") return { ok: false, error: { code: "x", message: { toString() { throw new Error("x"); } } } };
       return { ok: true, value: "08:45" };
     };
-    const people = ["getter", "tostring", "alice"].map((id) => ({ id, timeZone: "UTC" }));
+    let shiftingReads = 0;
+    let codeReads = 0;
+    const people = ["getter", "tostring", "value", "codeflip", "shifting", "alice"].map((id) => ({ id, timeZone: "UTC" }));
     const { engine, events } = engineWith({ participants: people, tasks: [task], preferenceResolver: resolver });
-    expect((await engine.tick(NINE)).counts).toMatchObject({ preferenceUnresolved: 2, completed: 1 });
+    expect((await engine.tick(NINE)).counts).toMatchObject({ preferenceUnresolved: 4, completed: 2 });
+    expect(shiftingReads).toBe(1);
+    expect(codeReads).toBe(1);
     const errors = events.filter(({ event }) => event === "preference-unresolved").map(({ fields }) => fields.error);
-    expect(errors).toStrictEqual([{ code: "invalid-preference-result" }, { code: "invalid-preference-result" }]);
+    expect(errors).toStrictEqual([
+      { code: "invalid-preference-result" },
+      { code: "invalid-preference-result" },
+      { code: "invalid-preference-result" },
+      { code: "first", message: "m" },
+    ]);
   });
 });
 
@@ -586,6 +708,75 @@ describe("plugins", () => {
     const [record] = store.decisionLog.records();
     expect(record.state).toBe("completed");
     expect(record.result.delivery).toEqual({ unserializable: true, reason: "[unprintable object]" });
+  });
+
+  test.each([
+    ["a message whose toString throws", { ok: false, error: { code: "x", message: { toString() { throw new Error("boom"); } } } }],
+    ["an error getter that throws", { ok: false, get error() { throw new Error("boom"); } }],
+    ["an error code getter that throws", { ok: false, error: { get code() { throw new Error("boom"); } } }],
+    ["an ok getter that throws", { get ok() { throw new Error("boom"); } }],
+  ])("an action result with %s fails that decision, and the tick goes on", async (_label, result) => {
+    const people = [{ id: "a", timeZone: "UTC" }, { id: "b", timeZone: "UTC" }];
+    let first = true;
+    const action = { type: "record", execute: async () => { if (first) { first = false; return result; } return { ok: true }; } };
+    const { engine, store } = engineWith({ participants: people, actions: [action] });
+    expect((await engine.tick(NINE)).counts).toMatchObject({ failed: 1, completed: 1 });
+    const failed = store.decisionLog.records().find(({ state }) => state === "failed");
+    expect(failed.error).toEqual({ code: "invalid-action-result", message: "action returned an ActionResult that could not be read" });
+  });
+
+  test("an action that succeeds with a delivery getter that throws completes, with the delivery marked unserializable", async () => {
+    const action = { type: "record", execute: async () => ({ ok: true, get delivery() { throw new Error("lazy delivery"); } }) };
+    const { engine, store } = engineWith({ actions: [action] });
+    expect((await engine.tick(NINE)).counts).toMatchObject({ completed: 1 });
+    expect(store.decisionLog.records()[0].result.delivery).toEqual({ unserializable: true, reason: "lazy delivery" });
+  });
+
+  test("a condition that is met with an evidence getter that throws stays met, with the evidence marked unserializable", async () => {
+    const condition = { type: "check", evaluate: async () => ({ ok: true, met: true, get evidence() { throw new Error("lazy evidence"); } }) };
+    const task = participantTask({ precondition: { condition: { type: "check" } } });
+    const { engine, store } = engineWith({ tasks: [task], conditions: [condition] });
+    expect((await engine.tick(NINE)).counts).toMatchObject({ completed: 1 });
+    expect(store.decisionLog.records()[0].availability.conditions).toEqual([
+      { path: "root", type: "check", ok: true, met: true, evidence: { unserializable: true, reason: "lazy evidence" } },
+    ]);
+  });
+
+  test("an action's error code is read once, so the recorded code is the one that was checked", async () => {
+    let reads = 0;
+    const action = { type: "record", execute: async () => ({ ok: false, error: { get code() { reads += 1; return reads === 1 ? "first" : "second"; }, message: "m" } }) };
+    const { engine, store } = engineWith({ actions: [action] });
+    await engine.tick(NINE);
+    expect(store.decisionLog.records()[0]).toMatchObject({ state: "failed", error: { code: "first", message: "m" } });
+    expect(reads).toBe(1);
+  });
+
+  test("a condition's met is read once, so a getter cannot pass the check and then change", async () => {
+    let reads = 0;
+    const condition = { type: "check", evaluate: async () => ({ ok: true, get met() { reads += 1; return reads === 1 ? true : "yes"; } }) };
+    const task = participantTask({ precondition: { condition: { type: "check" } } });
+    const { engine, store } = engineWith({ tasks: [task], conditions: [condition] });
+    expect((await engine.tick(NINE)).counts).toMatchObject({ completed: 1 });
+    expect(store.decisionLog.records()[0].availability.conditions[0]).toMatchObject({ ok: true, met: true });
+    expect(reads).toBe(1);
+  });
+
+  test.each([
+    ["a message whose toString throws", { ok: false, error: { code: "x", message: { toString() { throw new Error("boom"); } } } }, "could not be read"],
+    ["an ok getter that throws", { get ok() { throw new Error("boom"); } }, "could not be read"],
+    ["a met getter that throws", { ok: true, get met() { throw new Error("boom"); } }, "could not be read"],
+    ["an error code getter that throws", { ok: false, error: { get code() { throw new Error("boom"); } } }, "could not be read"],
+    ["an ok that is not a boolean", { ok: "yes", met: true, error: { code: "x", message: "m" } }, "malformed"],
+    ["no error", { ok: false }, "malformed"],
+  ])("a condition result with %s makes that decision unavailable, and the tick goes on", async (_label, result, messagePart) => {
+    const people = [{ id: "a", timeZone: "UTC" }, { id: "b", timeZone: "UTC" }];
+    let first = true;
+    const condition = { type: "check", evaluate: async () => { if (first) { first = false; return result; } return { ok: true, met: true }; } };
+    const task = participantTask({ precondition: { condition: { type: "check" } } });
+    const { engine, store } = engineWith({ participants: people, tasks: [task], conditions: [condition] });
+    expect((await engine.tick(NINE)).counts).toMatchObject({ unavailable: 1, completed: 1 });
+    const unavailable = store.decisionLog.records().find(({ state }) => state === "unavailable");
+    expect(unavailable.availability).toMatchObject({ reasons: ["condition-error"], conditions: [{ ok: false, error: { code: "invalid-condition-result", message: expect.stringContaining(messagePart) } }] });
   });
 
   test("a hanging action times out, is aborted, and records failed", async () => {

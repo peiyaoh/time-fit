@@ -50,30 +50,38 @@ export function assertValidationContext(context) {
   return context;
 }
 
+// A plugin bug must surface as an invalid task, not crash validation of other tasks.
 function runPluginValidate(plugin, params, location) {
+  const details = { location, type: plugin.type };
   let result;
   try {
     result = plugin.validate(params);
   } catch (error) {
-    // A plugin bug must surface as an invalid task, not crash validation of other tasks.
-    return err("plugin-params-invalid", `validate() threw: ${error?.message ?? error}`, {
-      location,
-      type: plugin.type,
-    });
+    return err("plugin-params-invalid", `validate() threw: ${thrownMessage(error)}`, details);
   }
-  if (!isResult(result)) {
-    return err("plugin-params-invalid", "validate() must return a Result", { location, type: plugin.type });
+  try {
+    return validateResultVerdict(result, details);
+  } catch {
+    return err("plugin-params-invalid", "validate() returned a Result that could not be read", details);
   }
-  if (!result.ok) {
-    return err("plugin-params-invalid", result.error?.message ?? "params rejected", {
-      location,
-      type: plugin.type,
-      pluginError: result.error,
-    });
-  }
-  return ok(undefined);
 }
 
-function isResult(value) {
-  return typeof value === "object" && value !== null && typeof value.ok === "boolean";
+// Reads ok once, so a getter cannot fail the check and then accept the params.
+function validateResultVerdict(result, details) {
+  const verdict = typeof result === "object" && result !== null ? result.ok : undefined;
+  if (typeof verdict !== "boolean") return err("plugin-params-invalid", "validate() must return a Result", details);
+  if (verdict) return ok(undefined);
+  const pluginError = result.error;
+  const message = pluginError?.message;
+  return err("plugin-params-invalid", typeof message === "string" ? message : "params rejected", { ...details, pluginError });
 }
+
+// A plugin can throw anything, including values with no string form.
+function thrownMessage(error) {
+  try {
+    return String(error?.message ?? error);
+  } catch {
+    return `[unprintable ${typeof error}]`;
+  }
+}
+

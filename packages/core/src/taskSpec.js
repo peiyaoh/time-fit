@@ -26,6 +26,7 @@ import { isValidTimeZone } from "./timeZone.js";
  */
 
 export const TASK_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,127}$/;
+export const MAX_TASK_ID_LENGTH = 128;
 export const MAX_CHECKPOINTS = 50;
 export const DEFAULT_MAX_TASKS = 500;
 const DEFAULT_PRIORITY = 100;

@@ -8,8 +8,8 @@ participant or system scope, task/version/checkpoint, scheduled/evaluated timest
 availability and condition results, randomization, state, and terminal delivery or error. Plugin
 evidence and delivery payloads are capped at 8 KB serialized; oversized or unserializable values
 become markers. An `unserializable` marker keeps the first line of the serializer's error message
-(at most 1,024 characters); when a payload's own `toJSON` or getter throws, that is the plugin's or
-snapshot hook's message as written. An optional application `snapshot(participant)` hook can add an
+(at most 1,024 characters); when a payload's own `toJSON` or getter, or a result's `delivery` or
+`evidence` getter, throws, that is the plugin's or snapshot hook's message as written. An optional application `snapshot(participant)` hook can add an
 explicitly chosen snapshot, subject to the same cap. See
 [ADR 0004](../adr/0004-decision-record-identity-delivery.md) and
 [ADR 0009](../adr/0009-stage-c2-engine-clarifications.md).
@@ -24,8 +24,10 @@ ID. Warning and error events can include capped condition evidence and error mes
 must keep evidence free of personal data. Configure the application logger and its retention/access
 controls accordingly; plugin errors may include stack traces. A participant that cannot be copied is
 logged at debug level as `participant-invalid` with the copy error, whose message can quote the
-offending value, such as a function's source text or a Symbol's description. A row rejected for
-its id logs at most the first 256 characters of a string id, and only the type of any other id. A
+offending value, such as a function's source text or a Symbol's description, or be whatever one of
+the row's getters threw. A row rejected for
+its id logs at most the first 256 characters of a string id, and only the type of any other id;
+`task-invalid` does the same for a rejected task's id, at most 128 characters. A
 preference resolver's returned error code and message are logged at debug level as
 `preference-unresolved`.
 Error codes, messages, and stacks the engine stores or logs are bounded (128, 1,024, and 4,096 characters; see

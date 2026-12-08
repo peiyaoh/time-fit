@@ -11,6 +11,10 @@ import { describeError } from "./logging.js";
 export const PLUGIN_TYPE_PATTERN = /^[a-z][a-z0-9-]{0,63}$/;
 export const MAX_PAYLOAD_BYTES = 8 * 1024;
 const TIMED_OUT = Symbol("timed-out");
+const UNREADABLE_CONDITION_RESULT = Object.freeze({
+  ok: false,
+  error: Object.freeze({ code: "invalid-condition-result", message: "condition returned a ConditionResult that could not be read" }),
+});
 
 /**
  * Runs one plugin call with a timeout and converts throws/timeouts into error results, so
@@ -43,13 +47,56 @@ export async function invokeIsolated(invoke, timeoutMs) {
  * @returns {ActionResult}
  */
 export function normalizeActionResult(result) {
-  if (result?.ok === true) {
-    return result.delivery === undefined ? { ok: true } : { ok: true, delivery: capPayload(result.delivery) };
+  try {
+    return normalizeReadableActionResult(result);
+  } catch {
+    // A getter or toString in the plugin's result threw: the result is malformed, and the tick
+    // goes on (ADR 0003 "Isolation").
+    return { ok: false, error: { code: "invalid-action-result", message: "action returned an ActionResult that could not be read" } };
   }
-  if (result?.ok === false && typeof result.error?.code === "string") {
-    return { ok: false, error: boundError({ code: result.error.code, message: result.error.message }) };
+}
+
+// Reads each field once, so a getter cannot pass a check and then return something else.
+function normalizeReadableActionResult(result) {
+  const resultOk = result?.ok;
+  if (resultOk === true) {
+    const delivery = capReadPayload(() => result.delivery);
+    return delivery === undefined ? { ok: true } : { ok: true, delivery };
   }
+  const error = resultOk === false ? result.error : undefined;
+  const code = error?.code;
+  if (typeof code === "string") return { ok: false, error: boundError({ code, message: error.message }) };
   return { ok: false, error: { code: "invalid-action-result", message: "action returned a malformed ActionResult" } };
+}
+
+/**
+ * Copies a condition plugin's result into plain data, reading each field once, with its evidence
+ * capped. The precondition bounds the error and records any other shape as malformed.
+ * @param {unknown} result
+ * @returns {unknown}
+ */
+export function normalizeConditionResult(result) {
+  try {
+    const resultOk = result?.ok;
+    if (resultOk === true) return { ok: true, met: result.met, evidence: capReadPayload(() => result.evidence) };
+    if (resultOk !== false) return undefined;
+    const error = result.error;
+    return { ok: false, error: { code: error?.code, message: error?.message } };
+  } catch {
+    return UNREADABLE_CONDITION_RESULT;
+  }
+}
+
+// Like capPayload, for a payload read from a plugin's result: a getter that throws while the
+// payload is read is stored as unserializable, as a nested getter that throws already is.
+function capReadPayload(readPayload) {
+  let payload;
+  try {
+    payload = readPayload();
+  } catch (error) {
+    return { unserializable: true, reason: serializationFailureReason(error) };
+  }
+  return capPayload(payload);
 }
 
 /**
@@ -72,9 +119,9 @@ export function capPayload(payload) {
   return sizeBytes > MAX_PAYLOAD_BYTES ? { truncated: true, sizeBytes } : JSON.parse(serialized);
 }
 
-// The first line of JSON.stringify's message names the problem ("Converting circular structure
-// to JSON", "Do not know how to serialize a BigInt"); later lines quote the payload's key path.
-// describeError has already bounded the message.
+// The first line of the error's message: JSON.stringify's names the problem ("Converting circular
+// structure to JSON", "Do not know how to serialize a BigInt") and later lines quote the payload's
+// key path; a getter's is the plugin's own text. describeError has already bounded the message.
 function serializationFailureReason(error) {
   return describeError(error).message.split("\n", 1)[0];
 }
