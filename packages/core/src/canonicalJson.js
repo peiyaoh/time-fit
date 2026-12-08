@@ -18,6 +18,37 @@ export function canonicalJson(value) {
   throw new TypeError(`canonicalJson: unsupported value of type ${describeType(value)}`);
 }
 
+/**
+ * Finds the first value `canonicalJson` cannot serialize, so callers can reject it with a path
+ * instead of failing later. Also reports circular references, which would otherwise recurse
+ * without end.
+ *
+ * @param {unknown} value
+ * @param {string} [path]  label for the root value, used as the prefix of the returned path
+ * @returns {{ path: string, problem: string } | null}
+ */
+export function findNonJsonValue(value, path = "value") {
+  return findNonJsonValueWithin(value, path, new Set());
+}
+
+function findNonJsonValueWithin(value, path, ancestors) {
+  if (value === null || typeof value === "string" || typeof value === "boolean") return null;
+  if (typeof value === "number") return Number.isFinite(value) ? null : { path, problem: `non-finite number ${value}` };
+  if (!Array.isArray(value) && !isPlainObject(value)) return { path, problem: `unsupported value of type ${describeType(value)}` };
+  if (ancestors.has(value)) return { path, problem: "circular reference" };
+  const nested = new Set([...ancestors, value]);
+  const members = Array.isArray(value)
+    ? value.map((element, index) => [`${path}[${index}]`, element])
+    : Object.keys(value).map((key) => [`${path}.${key}`, value[key]]);
+  for (const [memberPath, member] of members) {
+    // canonicalJson writes undefined array elements as null and drops undefined object members.
+    if (member === undefined) continue;
+    const found = findNonJsonValueWithin(member, memberPath, nested);
+    if (found !== null) return found;
+  }
+  return null;
+}
+
 function serializeFiniteNumber(value) {
   if (!Number.isFinite(value)) {
     throw new TypeError(`canonicalJson: non-finite number ${value}`);

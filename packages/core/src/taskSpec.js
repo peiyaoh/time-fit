@@ -1,4 +1,5 @@
 import { DateTime } from "luxon";
+import { findNonJsonValue } from "./canonicalJson.js";
 import { checkpointKind, normalizeCheckpoint } from "./checkpoint.js";
 import { validateEligibility } from "./eligibility.js";
 import { computeTaskVersion } from "./identity.js";
@@ -103,6 +104,7 @@ const TASK_CHECKS = Object.freeze([
   checkEligibility,
   checkPrecondition,
   (spec, context) => validateOutcomes(spec.outcomes, context),
+  checkJsonData,
 ]);
 
 function checkId(spec) {
@@ -175,6 +177,13 @@ function checkEligibility(spec) {
 
 function checkPrecondition(spec, context) {
   return spec.precondition === undefined ? ok(undefined) : validatePrecondition(spec.precondition, context);
+}
+
+// The normalized spec is hashed into taskVersion with canonicalJson, so a Date, NaN, function or
+// circular value anywhere in it must reject this task here rather than crash the whole task set.
+function checkJsonData(spec) {
+  const found = findNonJsonValue(spec, "task");
+  return found === null ? ok(undefined) : err("invalid-spec", `${found.path}: ${found.problem} is not JSON data`, { path: found.path });
 }
 
 function normalizedTask(spec, checkpoints) {

@@ -76,6 +76,28 @@ describe("validateTaskSet", () => {
     expect(rejected[0]).toMatchObject({ index: 0, taskId: undefined, error: { code: "invalid-spec" } });
   });
 
+  test("rejects only the spec holding non-JSON data, naming where it is", () => {
+    const circular = { type: "fixture-record" };
+    circular.self = circular;
+    const withAction = (id, action) => ({ ...baseTask(), id, outcomes: [{ id: "notify", probability: 1, action }] });
+    const specs = [
+      withAction("date", { type: "fixture-record", at: new Date(0) }),
+      baseTask(),
+      withAction("nan", { type: "fixture-record", count: Number.NaN }),
+      withAction("function", { type: "fixture-record", format: () => "x" }),
+      withAction("circular", circular),
+      withAction("holes", { type: "fixture-record", list: [1, undefined], note: undefined }),
+    ];
+    const { tasks, rejected } = validateTaskSet(specs, context);
+    expect(tasks.map((task) => task.spec.id)).toEqual(["walk-prompt", "holes"]);
+    expect(rejected.map(({ taskId, error }) => [taskId, error.code, error.message])).toEqual([
+      ["date", "invalid-spec", "task.outcomes[0].action.at: unsupported value of type [object Date] is not JSON data"],
+      ["nan", "invalid-spec", "task.outcomes[0].action.count: non-finite number NaN is not JSON data"],
+      ["function", "invalid-spec", "task.outcomes[0].action.format: unsupported value of type function is not JSON data"],
+      ["circular", "invalid-spec", "task.outcomes[0].action.self: circular reference is not JSON data"],
+    ]);
+  });
+
   test.each([
     ["non-array specs", () => validateTaskSet({}, context)],
     ["zero cap", () => validateTaskSet([], context, { maxTasks: 0 })],

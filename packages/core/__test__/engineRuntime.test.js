@@ -147,6 +147,19 @@ describe("dynamic tasks", () => {
     expect(summary.counts).toMatchObject({ taskRejected: 2, completed: 1 });
     expect(capture.names()).toEqual(expect.arrayContaining(["tasks-cap-reached", "task-invalid"]));
   });
+
+  test("a task holding non-JSON data is rejected and the other tasks still run", async () => {
+    const { decisionLog, participants } = createMemoryStore({ participants: [alice] });
+    const calls = [];
+    const capture = captureLogger();
+    const dated = participantTask({ id: "dated", outcomes: [{ id: "notify", probability: 1, action: { type: "record", at: new Date(0) } }] });
+    const engine = createTimeEngine({ decisionLog, participants, tasks: { listActive: async () => [dated, participantTask()] }, actions: [recordingAction(calls)], logger: capture.logger });
+    const summary = await engine.tick(NINE);
+    expect(summary).toMatchObject({ completed: true, counts: { taskRejected: 1, completed: 1 } });
+    expect(calls.map((call) => call.ctx.taskId)).toEqual(["walk-prompt"]);
+    const rejection = capture.events.find((entry) => entry.event === "task-invalid");
+    expect(rejection.fields).toMatchObject({ taskId: "dated", error: { code: "invalid-spec", details: { path: "task.outcomes[0].action.at" } } });
+  });
 });
 
 describe("task ordering", () => {

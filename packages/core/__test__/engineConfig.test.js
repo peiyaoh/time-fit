@@ -33,6 +33,7 @@ describe("createTimeEngine configuration", () => {
     ["option out of range", { storage: store(), options: { catchUpWindowMinutes: 2000 } }, ["invalid-option"]],
     ["bad services", { storage: store(), random: 1, clock: {}, logger: { info() {} }, studySalt: "" }, ["invalid-random", "invalid-clock", "invalid-logger", "invalid-study-salt"]],
     ["invalid static task", { storage: store(), tasks: [{ id: "x" }] }, ["invalid-task"]],
+    ["static task holding non-JSON data", { storage: store(), tasks: [participantTask({ outcomes: [{ id: "notify", probability: 1, action: { type: "record", at: new Date(0) } }] })], actions: [recordingAction()] }, ["invalid-task"]],
     ["static participant task without participants port", { decisionLog: store().decisionLog, tasks: [participantTask()], actions: [recordingAction()] }, ["missing-participants-port"]],
   ])("%s", (_label, config, codes) => {
     expect(problemCodes(config)).toEqual(codes);
