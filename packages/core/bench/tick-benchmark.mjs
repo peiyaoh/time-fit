@@ -49,7 +49,8 @@ async function measureConfiguration(size, concurrency, decisionLogLatencyMillise
 async function runTick(size, concurrency, decisionLogLatencyMilliseconds) {
   const participants = buildParticipants(size.participants);
   const tasks = buildTasks(size.tasks);
-  const store = createMemoryStore({ participants, tasks });
+  // Every decision in the tick stays inside the retention window, so the cap must hold them all.
+  const store = createMemoryStore({ participants, tasks, maxRecords: size.participants * size.tasks });
   const delayedDecisionLog = withSimulatedLatency(store.decisionLog, decisionLogLatencyMilliseconds);
   const timedDecisionLog = measureDecisionLog(delayedDecisionLog);
   const engine = createTimeEngine({

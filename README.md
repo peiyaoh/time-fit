@@ -22,9 +22,9 @@ and the [architecture decisions](docs/adr/README.md). Runnable examples include 
 
 ## Scale and scheduling
 
-The performance benchmark measured a 10,000-participant × 20-task default-memory tick at about **6.4 seconds**
+The performance benchmark measured a 10,000-participant × 20-task in-memory tick at about **3.5 seconds**
 on its benchmark machine. For simulated 1 ms decision-log I/O, concurrency 32 measured about
-17× concurrency 1. Defaults remain conservative (`concurrency: 1`, `pageSize: 100`): begin
+14× concurrency 1. Defaults remain conservative (`concurrency: 1`, `pageSize: 100`): begin
 I/O-bound production tuning near concurrency 8, measure your adapter, and keep page size at
 least four times concurrency. Full methods and limits: [performance and tuning](docs/guides/performance.md).
 

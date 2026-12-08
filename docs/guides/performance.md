@@ -8,33 +8,35 @@ Run the benchmark with `yarn workspace @time-fit/core benchmark`
 ([`packages/core/bench/tick-benchmark.mjs`](../../packages/core/bench/tick-benchmark.mjs)).
 - Each participant has `tasks` participant-scope tasks due at the tick.
 - `pageSize` is 1,000.
+- The in-memory store's `maxRecords` is set to the number of decisions in the tick, so every
+  claim is kept.
 - Each configuration runs one untimed warm-up tick, then three timed ticks, each with a fresh
   in-memory store and engine. The tables show the median of the three timed ticks.
 - The simulated-I/O run waits 1 ms before every decision-log call (`claim`, `complete`,
   `fail`), to stand in for a database round trip.
 
-The results below are from 2026-12-04 on an Apple M2 Pro with Node 26.4.
+The results below are from 2026-12-08 on an Apple M2 Pro with Node 26.4.
 
 ## In-memory decision log
 
 | Participants × tasks | Concurrency | Decisions/sec | ms per tick |
 |---|---:|---:|---:|
-| 1,000 × 5 | 1 | 31,209 | 160 |
-| 1,000 × 5 | 8 | 45,947 | 109 |
-| 10,000 × 20 | 1 | 31,334 | 6,383 |
-| 10,000 × 20 | 8 | 28,135 | 7,109 |
+| 1,000 × 5 | 1 | 41,923 | 119 |
+| 1,000 × 5 | 8 | 49,738 | 101 |
+| 10,000 × 20 | 1 | 56,955 | 3,512 |
+| 10,000 × 20 | 8 | 64,896 | 3,082 |
 
-The in-memory store is CPU-bound, so raising `concurrency` does not reliably help.
+The in-memory store is CPU-bound, so raising `concurrency` gains little.
 
 ## Simulated 1 ms decision-log I/O
 
 | Participants × tasks | Concurrency | Decisions/sec | ms per tick |
 |---|---:|---:|---:|
-| 1,000 × 5 | 1 | 410 | 12,191 |
-| 1,000 × 5 | 8 | 2,626 | 1,904 |
-| 1,000 × 5 | 32 | 6,827 | 732 |
+| 1,000 × 5 | 1 | 441 | 11,343 |
+| 1,000 × 5 | 8 | 2,707 | 1,847 |
+| 1,000 × 5 | 32 | 6,089 | 821 |
 
-When each decision-log call waits on I/O, concurrency 32 was about 17 times faster than
+When each decision-log call waits on I/O, concurrency 32 was about 14 times faster than
 concurrency 1.
 
 ## Tuning

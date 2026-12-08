@@ -53,14 +53,29 @@ describe("createMemoryStore", () => {
     expect(store.tasks.list()[0].v).toBe(1);
   });
 
-  test("keeps records only inside the retention window and under the cap", async () => {
+  test("keeps records only inside the retention window", async () => {
     const { decisionLog } = createMemoryStore({ retentionMinutes: 60, maxRecords: 2 });
     await decisionLog.claim(record("old", "2026-09-22T07:00:00.000Z"), { token: "t" });
     await decisionLog.claim(record("a", "2026-09-22T08:30:00.000Z"), { token: "t" });
     await decisionLog.claim(record("b", "2026-09-22T09:00:00.000Z"), { token: "t" });
     expect(decisionLog.records().map((stored) => stored.decisionId)).toEqual(["a", "b"]);
-    await decisionLog.claim(record("c", "2026-09-22T09:01:00.000Z"), { token: "t" });
-    expect(decisionLog.records().map((stored) => stored.decisionId)).toEqual(["b", "c"]);
+  });
+
+  test("a full store refuses new claims instead of forgetting claims inside the window", async () => {
+    const { decisionLog } = createMemoryStore({ retentionMinutes: 60, maxRecords: 2 });
+    await decisionLog.claim(record("a", "2026-09-22T08:30:00.000Z"), { token: "t" });
+    await decisionLog.claim(record("b", "2026-09-22T09:00:00.000Z"), { token: "t" });
+    await expect(decisionLog.claim(record("c", "2026-09-22T09:01:00.000Z"), { token: "t" })).rejects.toMatchObject({ code: "memory-store-full" });
+    expect(await decisionLog.claim(record("a", "2026-09-22T08:30:00.000Z"), { token: "later-tick" })).toEqual({ claimed: false });
+    expect(decisionLog.records().map((stored) => stored.decisionId)).toEqual(["a", "b"]);
+  });
+
+  test("a full store first removes out-of-order records older than the window", async () => {
+    const { decisionLog } = createMemoryStore({ retentionMinutes: 60, maxRecords: 2 });
+    await decisionLog.claim(record("new", "2026-09-22T09:00:00.000Z"), { token: "t" });
+    await decisionLog.claim(record("late-old", "2026-09-22T07:00:00.000Z"), { token: "t" });
+    await decisionLog.claim(record("c", "2026-09-22T09:30:00.000Z"), { token: "t" });
+    expect(decisionLog.records().map((stored) => stored.decisionId)).toEqual(["new", "c"]);
   });
 
   test("does not rescan retained records when no retention or cap eviction is due", async () => {

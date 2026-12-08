@@ -2,6 +2,8 @@
  * In-memory implementation of the participants, tasks, and decisionLog ports, for tests,
  * demos, and simple single-process reminders. **Not for research data**: decision records
  * are kept only inside a retention window and a record cap (ADR 0002, plan Stage C2).
+ * A record inside the retention window is what stops a later tick from running the same
+ * decision again, so a full store refuses new claims rather than evicting such a record.
  *
  * Everything is copied on the way in and on the way out, so callers never share mutable
  * state with the store.
@@ -10,6 +12,7 @@
 const MILLISECONDS_PER_MINUTE = 60_000;
 const DEFAULT_RETENTION_MINUTES = 65; // default catch-up window (5 min) + 1 h margin
 const DEFAULT_MAX_RECORDS = 10_000;
+const STORE_FULL_CODE = "memory-store-full";
 const MAX_GAPS = 1_000;
 const CLAIMABLE_STATES = new Set(["claimed", "unavailable"]);
 
@@ -31,7 +34,10 @@ const CLAIMABLE_STATES = new Set(["claimed", "unavailable"]);
  * @param {{ participants?: ReadonlyArray<P>, tasks?: ReadonlyArray<TaskSpecInput>, retentionMinutes?: number, maxRecords?: number }} [options]
  *   retentionMinutes must be at least the engine's catchUpWindowMinutes, or restarts could re-deliver.
  *   Retention pruning follows insertion order; an out-of-order `scheduledAt` record after an
- *   in-window record can remain until later cap eviction.
+ *   in-window record stays until the store reaches maxRecords, which triggers a full scan.
+ *   maxRecords must cover every decision inside the retention window. When the store is full
+ *   of such records, `claim` throws (code "memory-store-full"), and the engine skips that
+ *   decision without running it.
  * @returns {Readonly<MemoryStore>}
  */
 export function createMemoryStore({
@@ -99,15 +105,15 @@ function createDecisionLog({ retentionMilliseconds, maxRecords }) {
     storeRecord({ ...existing, ...change });
     return { applied: true };
   };
-  const prune = (newestScheduledAt) => pruneRecords(records, newestScheduledAt, retentionMilliseconds, maxRecords);
+  const makeRoom = (newestScheduledAt) => makeRoomForRecord(records, newestScheduledAt - retentionMilliseconds, maxRecords);
 
   return Object.freeze({
     async claim(record, { token }) {
       assertClaimable(record, token);
       const existing = records.get(record.decisionId);
       if (existing !== undefined) return { claimed: existing.claimToken === token };
+      makeRoom(Date.parse(record.scheduledAt));
       storeRecord({ ...copy(record), claimToken: token });
-      prune(Date.parse(record.scheduledAt));
       return { claimed: true };
     },
     async complete(decisionId, { finishedAt, delivery }) {
@@ -135,18 +141,30 @@ function createDecisionLog({ retentionMilliseconds, maxRecords }) {
   });
 }
 
-function pruneRecords(records, newestScheduledAt, retentionMilliseconds, maxRecords) {
-  const cutoff = newestScheduledAt - retentionMilliseconds;
+function makeRoomForRecord(records, cutoff, maxRecords) {
+  pruneOldestBefore(records, cutoff);
+  if (records.size < maxRecords) return;
+  pruneAllBefore(records, cutoff);
+  if (records.size < maxRecords) return;
+  throw Object.assign(
+    new Error(`memory store is full: ${maxRecords} decision records are inside the retention window; raise maxRecords`),
+    { code: STORE_FULL_CODE },
+  );
+}
+
+// Records are usually claimed in scheduledAt order, so stopping at the first one inside the
+// window keeps each claim cheap.
+function pruneOldestBefore(records, cutoff) {
   for (const [decisionId, record] of records) {
     if (Date.parse(record.scheduledAt) >= cutoff) break;
     records.delete(decisionId);
   }
-  pruneExcessRecords(records, maxRecords);
 }
 
-function pruneExcessRecords(records, maxRecords) {
-  while (records.size > maxRecords) {
-    records.delete(records.keys().next().value);
+// Only when the store is full: also removes out-of-order records left behind a newer one.
+function pruneAllBefore(records, cutoff) {
+  for (const [decisionId, record] of [...records]) {
+    if (Date.parse(record.scheduledAt) < cutoff) records.delete(decisionId);
   }
 }
 

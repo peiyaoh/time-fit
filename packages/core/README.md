@@ -67,7 +67,9 @@ keep tasks whose `activeUntil` is after `windowFrom` (the start of the tick's ev
 not after `at`; otherwise an occurrence just before a task's end is skipped when the tick runs
 after it. The [ports ADR](../../docs/adr/0002-ports.md) and
 [ADR 0013](../../docs/adr/0013-pre-release-engine-contract-fixes.md) define the exact contract; `@time-fit/core/memory` is for tests, demos, and short-lived reminders—not
-research data.
+research data. Its `maxRecords` (default 10,000) must cover every decision inside its retention
+window: when it is full of such records, new claims fail and those decisions are skipped, never
+run twice.
 
 Register immutable plugin objects. A Condition has `type`, optional `validate(params)`, and
 `async evaluate(params, ctx)` returning `{ ok: true, met, evidence? }` or `{ ok: false, error }`.

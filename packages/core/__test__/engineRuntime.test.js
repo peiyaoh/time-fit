@@ -75,6 +75,15 @@ describe("tick failure handling", () => {
     expect(await counts(third)).toMatchObject({ failed: 1, finalizeFailed: 1 });
   });
 
+  test("a full memory store skips decisions instead of running any decision twice", async () => {
+    const store = createMemoryStore({ participants: [alice, { id: "bob", timeZone: "UTC" }], maxRecords: 1 });
+    const calls = [];
+    const newEngine = () => createTimeEngine({ storage: store, tasks: [participantTask()], actions: [recordingAction(calls)] });
+    expect(await counts(newEngine())).toMatchObject({ completed: 1, claimFailed: 1 });
+    expect(await counts(newEngine(), new Date("2026-09-22T09:01:00.000Z"))).toMatchObject({ skippedClaimed: 1, claimFailed: 1 });
+    expect(calls.map((call) => call.ctx.participant.id)).toEqual(["alice"]);
+  });
+
   test("unavailable claim failure and duplicate unavailable claims are counted", async () => {
     const task = participantTask({ precondition: { condition: { type: "never" } } });
     const never = { type: "never", evaluate: async () => ({ ok: true, met: false }) };
