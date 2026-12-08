@@ -13,7 +13,8 @@ deliver a minute's reminders a minute late, and two failure paths that dropped t
 ### 1. A snapshot hook must be synchronous
 When `snapshot(participant)` returns a promise or any other thenable, the record's snapshot is
 `{ snapshotFailed: { code: "snapshot-async", message } }`. The engine does not await it. It calls
-the thenable's `then` once, only to attach a handler that ignores a later rejection. As a side
+the thenable's `then` once, only to attach a handler for a later rejection, which is logged at
+debug level as `snapshot-async-rejected` with its bounded error. As a side
 effect, a lazy thenable, such as a query builder, starts its work: once per decision, and nothing
 waits for it. The declared return type excludes thenables, so an `async` snapshot function does not
 type-check.

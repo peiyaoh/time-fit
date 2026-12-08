@@ -393,17 +393,20 @@ describe("participants", () => {
     expect(calls).toHaveLength(1);
   });
 
-  test("a rejected async snapshot does not surface as an unhandled rejection", async () => {
+  test("a rejected async snapshot is logged with its cause, not surfaced as an unhandled rejection", async () => {
     const unhandled = [];
     const onUnhandled = (reason) => unhandled.push(reason);
     process.on("unhandledRejection", onUnhandled);
     try {
-      const { engine, store } = engineWith({ snapshot: async () => { throw new Error("late"); } });
+      const { engine, store, events } = engineWith({ snapshot: async () => { throw new Error("late ".repeat(300)); } });
       await engine.tick(NINE);
       // A rejection nobody handles is reported after the current macrotask.
       await new Promise((resolve) => setImmediate(resolve));
       expect(store.decisionLog.records()[0].snapshot.snapshotFailed.code).toBe("snapshot-async");
       expect(unhandled).toEqual([]);
+      const rejected = events.find(({ event }) => event === "snapshot-async-rejected");
+      expect(rejected).toMatchObject({ level: "debug", fields: { decisionId: expect.any(String), error: { message: expect.stringMatching(/^late late/), stack: expect.any(String) } } });
+      expect(rejected.fields.error.message).toHaveLength(MAX_ERROR_MESSAGE_LENGTH);
     } finally {
       process.off("unhandledRejection", onUnhandled);
     }

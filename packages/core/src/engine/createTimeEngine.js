@@ -6,7 +6,8 @@ const MILLISECONDS_PER_MINUTE = 60_000;
 
 /**
  * Creates an engine instance. Configuration is validated up front; an unusable config throws
- * `EngineConfigError` listing every problem. Nothing is global: two engines never share state.
+ * `EngineConfigError` listing every problem. Two engines share no state either can change; the
+ * only module-level cache maps frozen `participantIds` lists to lookup Sets.
  * @param {import("../contracts.js").EngineConfig} config  see ADR 0002 / docs for fields
  * @returns {Readonly<import("../contracts.js").TimeEngine>}
  */
