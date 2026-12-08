@@ -72,9 +72,16 @@ async function resolvePreferenceTimes(checkpoint, input) {
   return { resolvedTimes: Object.fromEntries(entries), outcomes };
 }
 
-// A resolver's returned error is bounded like a thrown one (ADR 0013 §6); other fields are dropped.
+// A resolver's returned error keeps only its declared, bounded code and message (ADR 0013 §6). It is
+// plugin data, so a getter or toString that throws must not crash the tick (ADR 0003).
 function unresolvedPreferenceError(result) {
-  return typeof result?.error?.code === "string" ? boundError(result.error) : { code: "invalid-preference-result" };
+  try {
+    const error = result?.error;
+    if (typeof error?.code === "string") return boundError({ code: error.code, message: error.message });
+  } catch {
+    // Unreadable: reported like any other malformed result.
+  }
+  return { code: "invalid-preference-result" };
 }
 
 function isResolvedTime(result) {

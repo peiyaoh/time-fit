@@ -523,9 +523,9 @@ describe("preference checkpoints", () => {
     expect(requests[0]).toEqual({ participantId: "alice", request: { taskId: "walk-prompt", checkpointId: "wake", preference: "wakeupTime" }, localDate: "2026-09-22" });
   });
 
-  test("an unresolved preference logs a bounded error and drops the resolver's other fields", async () => {
+  test("an unresolved preference logs a bounded code and message and drops the resolver's other fields", async () => {
     const resolver = async (participant) => {
-      if (participant.id === "huge") return { ok: false, error: { code: "c".repeat(500), message: "m".repeat(200_000), extra: { secret: 1 } } };
+      if (participant.id === "huge") return { ok: false, error: { code: "c".repeat(500), message: "m".repeat(200_000), stack: "at resolver", extra: { secret: 1 } } };
       return { ok: true, value: "7am" };
     };
     const people = ["huge", "junk"].map((id) => ({ id, timeZone: "UTC" }));
@@ -536,6 +536,19 @@ describe("preference checkpoints", () => {
       { code: `${"c".repeat(MAX_ERROR_CODE_LENGTH - 1)}…`, message: `${"m".repeat(MAX_ERROR_MESSAGE_LENGTH - 1)}…` },
       { code: "invalid-preference-result" },
     ]);
+  });
+
+  test("an unreadable resolver error is counted as unresolved without failing the tick", async () => {
+    const resolver = async (participant) => {
+      if (participant.id === "getter") return { ok: false, error: { get code() { throw new Error("x"); } } };
+      if (participant.id === "tostring") return { ok: false, error: { code: "x", message: { toString() { throw new Error("x"); } } } };
+      return { ok: true, value: "08:45" };
+    };
+    const people = ["getter", "tostring", "alice"].map((id) => ({ id, timeZone: "UTC" }));
+    const { engine, events } = engineWith({ participants: people, tasks: [task], preferenceResolver: resolver });
+    expect((await engine.tick(NINE)).counts).toMatchObject({ preferenceUnresolved: 2, completed: 1 });
+    const errors = events.filter(({ event }) => event === "preference-unresolved").map(({ fields }) => fields.error);
+    expect(errors).toStrictEqual([{ code: "invalid-preference-result" }, { code: "invalid-preference-result" }]);
   });
 });
 
@@ -767,20 +780,6 @@ describe("start / stop", () => {
     await engine.stop();
   });
 
-  test("an invalid clock reading crashes one tick and the timer recovers at the next minute", async () => {
-    jest.useFakeTimers({ now: new Date("2026-09-22T08:59:30.000Z") });
-    let clockValid = true;
-    const { engine, events, names } = engineWith({ clock: { now: () => (clockValid ? new Date() : new Date(Number.NaN)) } });
-    engine.start();
-    clockValid = false;
-    await jest.advanceTimersByTimeAsync(30_000);
-    clockValid = true;
-    await jest.advanceTimersByTimeAsync(120_000);
-    expect(names().filter((name) => name === "tick-crashed")).toHaveLength(1);
-    expect(tickTimes(events)).toEqual(["2026-09-22T09:01:00.000Z", "2026-09-22T09:02:00.000Z"]);
-    await engine.stop();
-  });
-
   test("start with an invalid clock reading retries a minute later", async () => {
     jest.useFakeTimers({ now: new Date("2026-09-22T08:59:30.000Z") });
     let clockValid = false;
@@ -796,6 +795,7 @@ describe("start / stop", () => {
   test.each([
     ["throws", () => { throw new Error("ntp down"); }, "ntp down"],
     ["returns a number", () => Date.now(), "tick: now must be a valid Date"],
+    ["returns an invalid Date", () => new Date(Number.NaN), "tick: now must be a valid Date"],
   ])("a clock that %s at one boundary crashes that tick and the timer recovers at the next minute", async (_label, badNow, message) => {
     jest.useFakeTimers({ now: new Date("2026-09-22T08:59:30.000Z") });
     let clockBroken = false;

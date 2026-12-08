@@ -202,7 +202,7 @@ async function evaluateParticipant(tickContext, tasks, raw) {
   const intake = intakeParticipant(raw);
   if (!intake.ok) {
     const event = intake.reason === "participantInvalidTimezone" ? "participant-invalid-timezone" : "participant-invalid";
-    logger.debug(event, { ...loggableParticipantId(raw), ...(intake.error === undefined ? {} : { error: intake.error }) });
+    logger.debug(event, { ...participantIdLogFields(raw), ...(intake.error === undefined ? {} : { error: intake.error }) });
     return [intake.reason];
   }
   const outcomes = [];
@@ -213,7 +213,7 @@ async function evaluateParticipant(tickContext, tasks, raw) {
 }
 
 // A rejected row's id is whatever the port returned: possibly a whole object or a huge string.
-function loggableParticipantId(raw) {
+function participantIdLogFields(raw) {
   const id = raw?.id;
   if (typeof id === "string") return { participantId: truncateText(id, MAX_PARTICIPANT_ID_LENGTH) };
   return { participantId: null, participantIdType: id === null ? "null" : typeof id };

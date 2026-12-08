@@ -2,7 +2,8 @@
 
 **Status:** Accepted (2026-12-08). **Adds to (does not reverse):** ADR 0005 §4 (`start()`
 ticks once `clock.now()` reaches each minute boundary, not when the timer fires), ADR 0009's
-`snapshotFailed` and `unserializable` markers, and ADR 0013 §5.
+`snapshotFailed` and `unserializable` markers and its `tick-crashed` rule (under `start()` it now
+also reports a clock that throws or returns an invalid reading), and ADR 0013 §5.
 
 ## Context
 Follow-ups to PR #30 (issue #31) found an async snapshot stored as `{}`, a timer that could

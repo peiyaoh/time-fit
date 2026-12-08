@@ -55,8 +55,8 @@ export function createTimeEngine(config) {
     if (inFlightTick !== null) await inFlightTick.catch(() => undefined);
   }
 
-  // Re-armed before each tick runs, so stop() during a tick clears the next timer too. A clock
-  // that returned an invalid Date is read again a minute later, not in a 1 ms loop.
+  // Re-armed before each tick runs, so stop() during a tick clears the next timer too. An
+  // invalid clock reading (NaN) is read again a minute later, not in a 1 ms loop.
   function scheduleNextMinute(nowMs) {
     const boundaryMs = nextMinuteBoundary(nowMs);
     const delay = Number.isNaN(boundaryMs) ? MILLISECONDS_PER_MINUTE : boundaryMs - nowMs;
