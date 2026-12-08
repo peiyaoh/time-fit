@@ -91,13 +91,29 @@ function assertEligibilityInput(task, participant, scheduledAt) {
 }
 
 function evaluateParticipantFilter(eligibility, participant) {
-  if (eligibility.participantIds !== undefined && !eligibility.participantIds.includes(participant.id)) {
+  if (eligibility.participantIds !== undefined && !isListed(eligibility.participantIds, participant.id)) {
     return ineligible("not-in-participant-ids");
   }
   if (eligibility.attributes !== undefined && !attributesMatch(eligibility.attributes, participant)) {
     return ineligible("attributes-not-matched");
   }
   return ELIGIBLE;
+}
+
+// Keyed by the frozen participantIds array of a normalized spec, so the spec stays plain JSON
+// and each list is scanned once rather than once per participant and occurrence.
+const participantIdSets = new WeakMap();
+
+function isListed(participantIds, participantId) {
+  // Primitives count as frozen, so this check must come before the cache.
+  if (!Array.isArray(participantIds)) throw new TypeError("evaluateEligibility: eligibility.participantIds must be an array");
+  if (!Object.isFrozen(participantIds)) return participantIds.includes(participantId);
+  let idSet = participantIdSets.get(participantIds);
+  if (idSet === undefined) {
+    idSet = new Set(participantIds);
+    participantIdSets.set(participantIds, idSet);
+  }
+  return idSet.has(participantId);
 }
 
 function attributesMatch({ mode, match }, participant) {

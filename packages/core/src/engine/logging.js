@@ -35,14 +35,24 @@ export function bindLogger(logger, boundFields) {
 }
 
 /**
- * Structured fields for an error: code, message, and stack when available.
+ * Structured fields for an error: code, message, and stack when available. Never throws, since
+ * callers are catch blocks: a thrown value that cannot be read is described by its type.
  * @param {unknown} error
+ * @param {string} [fallbackCode]
  * @returns {{ code: string, message: string, stack?: string }}
  */
 export function describeError(error, fallbackCode = "unexpected-error") {
+  try {
+    return describeReadableError(error, fallbackCode);
+  } catch {
+    return { code: fallbackCode, message: `[unprintable ${typeof error}]` };
+  }
+}
+
+function describeReadableError(error, fallbackCode) {
   if (error instanceof Error) {
     const code = typeof error.code === "string" ? error.code : fallbackCode;
-    return { code, message: error.message, ...(error.stack === undefined ? {} : { stack: error.stack }) };
+    return { code, message: String(error.message), ...(error.stack === undefined ? {} : { stack: error.stack }) };
   }
   return { code: fallbackCode, message: String(error) };
 }

@@ -222,6 +222,13 @@
  */
 
 /**
+ * What a `snapshot` hook may return: any value whose type has no `then` property, so no promise or
+ * other thenable. The engine stores the snapshot synchronously; at runtime an async hook's result
+ * is recorded as `snapshotFailed` with code `snapshot-async`.
+ * @typedef {string | number | boolean | bigint | symbol | null | undefined | (object & { then?: never })} SnapshotValue
+ */
+
+/**
  * Fields shared by both ways of supplying the decision log. Plugin arrays accept plugins with
  * any params type (`never` makes every specific `ActionPlugin<P>` assignable).
  * @typedef {object} EngineConfigBase
@@ -236,7 +243,7 @@
  * @property {{ now: () => Date }} [clock]
  * @property {(seed: string) => number} [random]  returns a number in [0, 1)
  * @property {Logger} [logger]
- * @property {(participant: Readonly<Participant>) => unknown} [snapshot]
+ * @property {(participant: Readonly<Participant>) => SnapshotValue} [snapshot]
  * @property {string} [studySalt]
  * @property {EngineOptions} [options]
  */

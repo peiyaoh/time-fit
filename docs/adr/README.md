@@ -20,9 +20,10 @@ and an implementation is correct when every fixture passes.
 | [0011](0011-stage-e-integrations.md) | Injected integrations and database-free take-a-break |
 | [0012](0012-license-bsd-3-clause.md) | License is BSD 3-Clause (supersedes ADR 0007's MIT item) |
 | [0013](0013-pre-release-engine-contract-fixes.md) | Pre-release engine contract fixes (claim token per claim, failure drain, tasks-port window, page progress, JSON payloads, bounded errors; supersedes parts of ADR 0002) |
+| [0014](0014-engine-follow-ups.md) | Engine follow-ups (async snapshots, minute timer waits for the clock to reach its boundary, failure reasons in markers and logs; adds to ADR 0005's `start()` timer) |
 
-**Status of all ADRs: Accepted (2026-09-22).** To change an accepted decision, add a new
-ADR that supersedes it. Do not rewrite an accepted ADR.
+**All ADRs are Accepted; each ADR's status line gives its date.** To change an accepted
+decision, add a new ADR that supersedes it. Do not rewrite an accepted ADR.
 
 Conventions used throughout:
 - `Result<T>` = `{ ok: true, value: T } | { ok: false, error: { code: string, message: string, details?: object } }`.

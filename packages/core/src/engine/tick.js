@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { boundError } from "../boundedError.js";
 import { isValidTimeZone } from "../timeZone.js";
 import { validateTaskSet } from "../taskSpec.js";
 import { processDecision } from "./decision.js";
@@ -200,7 +201,8 @@ async function evaluateParticipant(tickContext, tasks, raw) {
   const { logger } = tickContext;
   const intake = intakeParticipant(raw);
   if (!intake.ok) {
-    logger.debug(intake.reason === "participantInvalidTimezone" ? "participant-invalid-timezone" : "participant-invalid", { participantId: raw?.id });
+    const event = intake.reason === "participantInvalidTimezone" ? "participant-invalid-timezone" : "participant-invalid";
+    logger.debug(event, { participantId: raw?.id, ...(intake.error === undefined ? {} : { error: intake.error }) });
     return [intake.reason];
   }
   const outcomes = [];
@@ -217,9 +219,9 @@ function intakeParticipant(raw) {
   if (!isValidTimeZone(raw.timeZone)) return { ok: false, reason: "participantInvalidTimezone" };
   try {
     return { ok: true, participant: deepFreeze(structuredClone(raw)) };
-  } catch {
+  } catch (error) {
     // structuredClone rejects functions and other non-data values; such a participant is not usable data.
-    return { ok: false, reason: "participantInvalid" };
+    return { ok: false, reason: "participantInvalid", error: boundError(describeError(error, "participant-uncloneable")) };
   }
 }
 

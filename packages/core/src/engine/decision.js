@@ -79,8 +79,8 @@ function capConditionEvidence(result) {
   return result?.ok === true && result.evidence !== undefined ? { ...result, evidence: capPayload(result.evidence) } : result;
 }
 
-function baseRecord({ engine, tick, point, identity }, availability) {
-  const snapshot = takeSnapshot(engine, point.participant);
+function baseRecord({ engine, tick, point, identity, logger }, availability) {
+  const snapshot = takeSnapshot(engine, point.participant, logger);
   return {
     schema: DECISION_RECORD_SCHEMA,
     decisionId: identity.decisionId,
@@ -99,13 +99,27 @@ function baseRecord({ engine, tick, point, identity }, availability) {
   };
 }
 
-function takeSnapshot(engine, participant) {
+function takeSnapshot(engine, participant, logger) {
   if (engine.snapshot === null || participant === null) return undefined;
   try {
-    return capPayload(engine.snapshot(participant));
+    const snapshot = engine.snapshot(participant);
+    if (!isThenable(snapshot)) return capPayload(snapshot);
+    logLateRejection(snapshot, logger);
+    return snapshotFailure({ code: "snapshot-async", message: "snapshot returned a promise or other thenable; it must return its value synchronously" });
   } catch (error) {
     return snapshotFailure(boundError(describeError(error, "snapshot-threw")));
   }
+}
+
+// JSON.stringify turns a promise into {}, so an async snapshot would silently store an empty one.
+function isThenable(value) {
+  return typeof value?.then === "function";
+}
+
+// The record does not wait for the promise. A rejection nobody handles would crash the process,
+// so it is handled here and logged, keeping its cause.
+function logLateRejection(thenable, logger) {
+  Promise.resolve(thenable).catch((error) => logger.debug("snapshot-async-rejected", { error: boundError(describeError(error)) }));
 }
 
 // The failure marker obeys the same serialized-size cap as a snapshot (ADR 0003). Without its

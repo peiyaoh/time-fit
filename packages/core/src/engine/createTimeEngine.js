@@ -6,7 +6,8 @@ const MILLISECONDS_PER_MINUTE = 60_000;
 
 /**
  * Creates an engine instance. Configuration is validated up front; an unusable config throws
- * `EngineConfigError` listing every problem. Nothing is global: two engines never share state.
+ * `EngineConfigError` listing every problem. Two engines share no state either can change; the
+ * only module-level cache maps frozen `participantIds` lists to lookup Sets.
  * @param {import("../contracts.js").EngineConfig} config  see ADR 0002 / docs for fields
  * @returns {Readonly<import("../contracts.js").TimeEngine>}
  */
@@ -40,7 +41,7 @@ export function createTimeEngine(config) {
   function start() {
     if (running) return;
     running = true;
-    scheduleNextMinute();
+    scheduleNextMinute(engine.clock.now().getTime());
   }
 
   async function stop() {
@@ -51,16 +52,23 @@ export function createTimeEngine(config) {
     if (inFlightTick !== null) await inFlightTick.catch(() => undefined);
   }
 
-  // Re-armed before each tick runs, so stop() during a tick clears the next timer too.
-  function scheduleNextMinute() {
-    const delay = MILLISECONDS_PER_MINUTE - (engine.clock.now().getTime() % MILLISECONDS_PER_MINUTE);
-    timer = setTimeout(onMinuteBoundary, delay);
+  // Re-armed before each tick runs, so stop() during a tick clears the next timer too. A clock
+  // that returned an invalid Date is read again a minute later, not in a 1 ms loop.
+  function scheduleNextMinute(nowMs) {
+    const boundaryMs = nextMinuteBoundary(nowMs);
+    const delay = Number.isNaN(boundaryMs) ? MILLISECONDS_PER_MINUTE : boundaryMs - nowMs;
+    timer = setTimeout(() => onMinuteBoundary(boundaryMs), delay);
   }
 
-  async function onMinuteBoundary() {
-    scheduleNextMinute();
+  async function onMinuteBoundary(boundaryMs) {
+    const now = engine.clock.now();
+    scheduleNextMinute(now.getTime());
+    // Timers run on a monotonic clock, so one can fire before clock.now() reaches its boundary,
+    // and a clock stepped back is further behind still. The timer set above waits for the clock
+    // instead of ticking early.
+    if (now.getTime() < boundaryMs) return;
     try {
-      await tick(engine.clock.now());
+      await tick(now);
     } catch (error) {
       // A bug inside tick must not kill the timer loop; the next minute tries again.
       engine.logger.error("tick-crashed", { error: describeError(error) });
@@ -68,4 +76,8 @@ export function createTimeEngine(config) {
   }
 
   return Object.freeze({ tick, start, stop });
+}
+
+function nextMinuteBoundary(afterMs) {
+  return (Math.floor(afterMs / MILLISECONDS_PER_MINUTE) + 1) * MILLISECONDS_PER_MINUTE;
 }
