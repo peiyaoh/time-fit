@@ -4,7 +4,7 @@ import { computeDecisionId, decisionSubject } from "../identity.js";
 import { evaluatePrecondition } from "../precondition.js";
 import { randomize } from "../randomization.js";
 import { bindLogger, describeError } from "./logging.js";
-import { MAX_PAYLOAD_BYTES, capPayload, invokeIsolated, normalizeActionResult } from "./plugins.js";
+import { MAX_PAYLOAD_BYTES, capPayload, invokeIsolated, normalizeActionResult, normalizeConditionResult } from "./plugins.js";
 
 export const DECISION_RECORD_SCHEMA = "time-fit.decision/v1";
 
@@ -50,7 +50,7 @@ async function evaluateAvailability(context) {
     const plugin = engine.conditionTypes.get(type);
     const pluginContext = pluginContextFor(context, `condition:${path}`);
     return invokeIsolated((signal) => plugin.evaluate(params, { ...pluginContext, signal }), engine.options.pluginTimeoutMs).then(
-      capConditionEvidence,
+      normalizeConditionResult,
     );
   };
   const evaluation = await evaluatePrecondition(point.task.spec.precondition, evaluateCondition);
@@ -72,10 +72,6 @@ function pluginContextFor(context, purpose) {
     participant: point.participant,
     logger: bindLogger(logger, { purpose }),
   };
-}
-
-function capConditionEvidence(result) {
-  return result?.ok === true && result.evidence !== undefined ? { ...result, evidence: capPayload(result.evidence) } : result;
 }
 
 function baseRecord({ engine, tick, point, identity, logger }, availability) {

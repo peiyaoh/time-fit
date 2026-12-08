@@ -132,9 +132,27 @@ describe("outcomes and plugin params", () => {
     ["returns a non-Result", () => true, "validate() must return a Result"],
     ["returns an error without message", () => ({ ok: false }), "params rejected"],
     ["returns an error", () => err("nope", "no x"), "no x"],
+    ["throws a Symbol", () => { throw Symbol("bad"); }, "validate() threw: Symbol(bad)"],
+    ["throws an object with no string form", () => { throw Object.create(null); }, "validate() threw: [unprintable object]"],
+    ["returns an error whose message is not a string", () => ({ ok: false, error: { code: "c", message: Object.create(null) } }), "params rejected"],
+    ["returns a Result whose error getter throws", () => ({ ok: false, get error() { throw new Error("x"); } }), "validate() returned a Result that could not be read"],
   ])("a validate() that %s becomes plugin-params-invalid", (_label, validate, message) => {
     const result = validatePluginParams(registryOf({ type: "p", validate }), { type: "p" }, "here");
     expect(result.error).toMatchObject({ code: "plugin-params-invalid", message, details: { location: "here", type: "p" } });
+  });
+
+  test("a validate() result's ok is read once, so a rejection cannot turn into acceptance", () => {
+    let reads = 0;
+    const validate = () => ({ get ok() { reads += 1; return reads !== 1; }, error: { message: "rejected" } });
+    const result = validatePluginParams(registryOf({ type: "p", validate }), { type: "p" }, "here");
+    expect(result.error).toMatchObject({ code: "plugin-params-invalid", message: "rejected" });
+    expect(reads).toBe(1);
+  });
+
+  test("a validate() error is kept as details.pluginError", () => {
+    const pluginError = { code: "nope", message: "no x" };
+    const result = validatePluginParams(registryOf({ type: "p", validate: () => ({ ok: false, error: pluginError }) }), { type: "p" }, "here");
+    expect(result.error.details.pluginError).toBe(pluginError);
   });
 
   test("a non-string type is an unknown plugin type", () => {

@@ -62,8 +62,9 @@ async function resolvePreferenceTimes(checkpoint, input) {
   const outcomes = [];
   for (const localDate of dates) {
     const result = await invokeIsolated(() => preferenceResolver(participant, request, localDate), pluginTimeoutMs);
-    if (isResolvedTime(result)) {
-      entries.push([localDate, result.value]);
+    const time = resolvedTime(result);
+    if (time !== undefined) {
+      entries.push([localDate, time]);
     } else {
       outcomes.push("preferenceUnresolved");
       logger.debug("preference-unresolved", { ...request, localDate, error: unresolvedPreferenceError(result) });
@@ -77,13 +78,22 @@ async function resolvePreferenceTimes(checkpoint, input) {
 function unresolvedPreferenceError(result) {
   try {
     const error = result?.error;
-    if (typeof error?.code === "string") return boundError({ code: error.code, message: error.message });
+    const code = error?.code;
+    if (typeof code === "string") return boundError({ code, message: error.message });
   } catch {
     // Unreadable: reported like any other malformed result.
   }
   return { code: "invalid-preference-result" };
 }
 
-function isResolvedTime(result) {
-  return result?.ok === true && typeof result.value === "string" && LOCAL_TIME_PATTERN.test(result.value);
+// Reads the value once, so a getter cannot pass the check and then return something else.
+function resolvedTime(result) {
+  try {
+    if (result?.ok !== true) return undefined;
+    const value = result.value;
+    return typeof value === "string" && LOCAL_TIME_PATTERN.test(value) ? value : undefined;
+  } catch {
+    // Unreadable: unresolved, like any other malformed result.
+    return undefined;
+  }
 }

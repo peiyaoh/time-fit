@@ -3,7 +3,9 @@
 **Status:** Accepted (2026-12-08). **Adds to (does not reverse):** ADR 0005 §4 (`start()`
 ticks once `clock.now()` reaches each minute boundary, not when the timer fires), ADR 0009's
 `snapshotFailed` and `unserializable` markers and its `tick-crashed` rule (under `start()` it now
-also reports a clock that throws or returns an invalid reading), and ADR 0013 §5.
+also reports a clock that throws or returns an invalid reading), ADR 0013 §5, and the
+malformed-result rules of ADRs 0008 and 0009 (a result whose `ok`, `met`, `value` or `error` cannot
+be read is malformed).
 
 ## Context
 Follow-ups to PR #30 (issue #31) found an async snapshot stored as `{}`, a timer that could
@@ -52,7 +54,37 @@ reminder while the clock reads 08:00.
 
 *Why:* both paths recorded that something failed but not why, leaving nothing to debug from.
 
+### 4. Data that throws when read fails only its own decision
+- A participant row is copied with `structuredClone` before its `id` and `timeZone` are checked,
+  and the checks read the copy, so each getter runs once. A row that cannot be copied (a getter
+  throws, a field is a function, the row is a Proxy) is counted as `participantInvalid` before its
+  id or time zone is checked; its `participant-invalid` event carries the copy error and, when the
+  id cannot be read, `participantIdType: "unreadable"`. The copy keeps own enumerable properties
+  (an own getter runs once and its value is copied). A getter on the prototype, as on a class
+  instance, is not copied, so such a row has no `id` and is rejected.
+- The engine reads each field of an action, condition or preference result once, inside a
+  `try`. If `ok`, `met`, `value` or `error` cannot be read, the result is malformed: the decision
+  fails with `invalid-action-result`, the condition is recorded as `invalid-condition-result`, or
+  the preference is unresolved (`invalid-preference-result`), as ADRs 0008 and 0009 already do for
+  results of the wrong shape. A `delivery` or `evidence` getter that throws on a successful result
+  is stored as `{ unserializable: true, reason }`, like a nested getter that throws (§3), and the
+  result keeps its success: the action may already have reached the participant.
+- A plugin's `validate()` that throws a value with no string form, or returns an error whose
+  `message` is not a string or cannot be read, rejects its task (`plugin-params-invalid`) as
+  before, and the tick goes on; before, logging that rejection could reject the tick.
+- `task-invalid` logs a rejected task's id like `participant-invalid` logs a participant's
+  (a string cut to 128 characters, else `null` with `taskIdType`), its error's code and message
+  bounded as in ADR 0013 §6, and only the string, number and boolean `details`, strings bounded
+  like a message.
+
+*Why:* getters run code when read. One that threw rejected the whole tick, so every later
+participant was skipped, and an action's decision stayed `claimed`.
+
 ## Consequences
+- `validateTaskSet` and `validatePluginParams` now give the message `"params rejected"` when a
+  plugin's `validate()` error has a non-string `message` (before, the raw value), and
+  `"validate() threw: [unprintable <type>]"` for a thrown value with no string form. The plugin's
+  error is still returned, unvalidated, as `details.pluginError`.
 - Unserializable markers written from now on also carry `reason`; records already stored keep
   `{ unserializable: true }`. Readers that compare the marker exactly need to check only
   `unserializable`.

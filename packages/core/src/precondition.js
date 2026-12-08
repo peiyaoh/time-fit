@@ -135,6 +135,15 @@ async function evaluateLeaf(condition, path, evaluateCondition) {
 }
 
 function conditionRecord(type, path, result) {
+  try {
+    return readableConditionRecord(type, path, result);
+  } catch {
+    // A getter or toString in the plugin's result threw: recorded as malformed, not a failed tick.
+    return Object.freeze({ path, type, ok: false, error: { code: "invalid-condition-result", message: "condition returned a ConditionResult that could not be read" } });
+  }
+}
+
+function readableConditionRecord(type, path, result) {
   if (result?.ok === true && typeof result.met === "boolean") {
     const evidence = result.evidence === undefined ? {} : { evidence: result.evidence };
     return Object.freeze({ path, type, ok: true, met: result.met, ...evidence });

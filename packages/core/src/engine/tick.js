@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { truncateText } from "../boundedError.js";
+import { MAX_ERROR_MESSAGE_LENGTH, boundError, truncateText } from "../boundedError.js";
 import { isValidTimeZone } from "../timeZone.js";
-import { validateTaskSet } from "../taskSpec.js";
+import { MAX_TASK_ID_LENGTH, validateTaskSet } from "../taskSpec.js";
 import { processDecision } from "./decision.js";
 import { bindLogger, describeError } from "./logging.js";
 import { mapWithConcurrency } from "./pool.js";
@@ -120,13 +120,26 @@ async function loadTasks(engine, tick, window, logger) {
   const bounded = capTaskList(specs, engine.options.maxTasks, logger);
   const context = { conditionTypes: engine.conditionTypes, actionTypes: engine.actionTypes, hasPreferenceResolver: engine.preferenceResolver !== null };
   const { tasks, rejected } = validateTaskSet(bounded, context, { maxTasks: engine.options.maxTasks });
-  rejected.forEach(({ taskId, error }) => logger.warn("task-invalid", { taskId, error }));
+  rejected.forEach(({ taskId, error }) => logger.warn("task-invalid", { ...idLogFields("taskId", taskId, MAX_TASK_ID_LENGTH), error: taskErrorLogFields(error) }));
   const runnable = tasks.filter(({ spec }) => spec.scope === "system" || engine.participantsPort !== null);
   tasks
     .filter((task) => !runnable.includes(task))
     .forEach(({ spec }) => logger.warn("task-invalid", { taskId: spec.id, error: { code: "missing-participants-port" } }));
   const rejectedCount = rejected.length + (tasks.length - runnable.length);
   return { tasks: sortByPriority(runnable), outcomes: Array(rejectedCount).fill("taskRejected") };
+}
+
+// A rejected spec's error can quote its raw data: the message and string details are bounded,
+// objects such as a plugin's own error and the raw details.taskId (logged as taskId) are dropped.
+function taskErrorLogFields({ code, message, details }) {
+  const scalarDetails = Object.entries(details ?? {})
+    .filter(([key, value]) => key !== "taskId" && isLoggableScalar(value))
+    .map(([key, value]) => [key, typeof value === "string" ? truncateText(value, MAX_ERROR_MESSAGE_LENGTH) : value]);
+  return { ...boundError({ code, message }), ...(scalarDetails.length === 0 ? {} : { details: Object.fromEntries(scalarDetails) }) };
+}
+
+function isLoggableScalar(value) {
+  return typeof value === "string" || typeof value === "boolean" || Number.isFinite(value);
 }
 
 // windowFrom lets an adapter keep tasks that expired inside this window, whose earlier
@@ -202,7 +215,7 @@ async function evaluateParticipant(tickContext, tasks, raw) {
   const intake = intakeParticipant(raw);
   if (!intake.ok) {
     const event = intake.reason === "participantInvalidTimezone" ? "participant-invalid-timezone" : "participant-invalid";
-    logger.debug(event, { ...participantIdLogFields(raw), ...(intake.error === undefined ? {} : { error: intake.error }) });
+    logger.debug(event, { ...intake.logFields, ...(intake.error === undefined ? {} : { error: intake.error }) });
     return [intake.reason];
   }
   const outcomes = [];
@@ -212,23 +225,38 @@ async function evaluateParticipant(tickContext, tasks, raw) {
   return outcomes;
 }
 
-// A rejected row's id is whatever the port returned: possibly a whole object or a huge string.
-function participantIdLogFields(raw) {
-  const id = raw?.id;
-  if (typeof id === "string") return { participantId: truncateText(id, MAX_PARTICIPANT_ID_LENGTH) };
-  return { participantId: null, participantIdType: id === null ? "null" : typeof id };
+// A rejected id is whatever the port returned: possibly a whole object or a huge string.
+function idLogFields(name, id, maxLength) {
+  if (typeof id === "string") return { [name]: truncateText(id, maxLength) };
+  return { [name]: null, [`${name}Type`]: id === null ? "null" : typeof id };
 }
 
-// Copies at intake so plugins and records never hold references the app still mutates.
+// Copies at intake so plugins and records never hold references the app still mutates. The copy is
+// made first and validated, so the port's getters run once, inside the try, and cannot change later.
 function intakeParticipant(raw) {
-  const hasValidId = typeof raw?.id === "string" && raw.id !== "" && raw.id.length <= MAX_PARTICIPANT_ID_LENGTH;
-  if (!hasValidId) return { ok: false, reason: "participantInvalid" };
-  if (!isValidTimeZone(raw.timeZone)) return { ok: false, reason: "participantInvalidTimezone" };
+  let participant;
   try {
-    return { ok: true, participant: deepFreeze(structuredClone(raw)) };
+    participant = structuredClone(raw);
   } catch (error) {
-    // structuredClone rejects functions and other non-data values; such a participant is not usable data.
-    return { ok: false, reason: "participantInvalid", error: describeError(error, "participant-uncloneable") };
+    // structuredClone rejects functions and other non-data values, and rethrows what a getter throws.
+    const logFields = participantIdLogFieldsOfUncloneable(raw);
+    return { ok: false, reason: "participantInvalid", logFields, error: describeError(error, "participant-uncloneable") };
+  }
+  const id = participant?.id;
+  const logFields = idLogFields("participantId", id, MAX_PARTICIPANT_ID_LENGTH);
+  const hasValidId = typeof id === "string" && id !== "" && id.length <= MAX_PARTICIPANT_ID_LENGTH;
+  if (!hasValidId) return { ok: false, reason: "participantInvalid", logFields };
+  if (!isValidTimeZone(participant.timeZone)) return { ok: false, reason: "participantInvalidTimezone", logFields };
+  return { ok: true, participant: deepFreeze(participant) };
+}
+
+// The row could not be copied, possibly because its id getter throws, so the id is read once more,
+// guarded.
+function participantIdLogFieldsOfUncloneable(raw) {
+  try {
+    return idLogFields("participantId", raw?.id, MAX_PARTICIPANT_ID_LENGTH);
+  } catch {
+    return { participantId: null, participantIdType: "unreadable" };
   }
 }
 
