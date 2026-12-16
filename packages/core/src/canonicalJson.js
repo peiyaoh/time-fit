@@ -19,34 +19,41 @@ export function canonicalJson(value) {
 }
 
 /**
- * Finds the first value `canonicalJson` cannot serialize, so callers can reject it with a path
- * instead of failing later. Also reports circular references, which would otherwise recurse
- * without end.
+ * Copies JSON data that `canonicalJson` can serialize, reading each member once, so a getter
+ * cannot pass the check and then return something else. A getter that throws propagates.
+ * Members whose value is `undefined` are kept as they are. Also reports circular references,
+ * which would otherwise recurse without end.
  *
  * @param {unknown} value
- * @param {string} [path]  label for the root value, used as the prefix of the returned path
- * @returns {{ path: string, problem: string } | null}
+ * @param {string} path  label for the root value, used as the prefix of a reported path
+ * @returns {{ ok: true, value: unknown } | { ok: false, found: { path: string, problem: string } }}
  */
-export function findNonJsonValue(value, path = "value") {
-  return findNonJsonValueWithin(value, path, new Set());
+export function copyJsonData(value, path) {
+  return copyJsonDataWithin(value, path, new Set());
 }
 
-function findNonJsonValueWithin(value, path, ancestors) {
-  if (value === null || typeof value === "string" || typeof value === "boolean") return null;
-  if (typeof value === "number") return Number.isFinite(value) ? null : { path, problem: `non-finite number ${value}` };
-  if (!Array.isArray(value) && !isPlainObject(value)) return { path, problem: `unsupported value of type ${describeType(value)}` };
-  if (ancestors.has(value)) return { path, problem: "circular reference" };
+function copyJsonDataWithin(value, path, ancestors) {
+  if (value === null || typeof value === "string" || typeof value === "boolean") return { ok: true, value };
+  if (typeof value === "number") return Number.isFinite(value) ? { ok: true, value } : notJson(path, `non-finite number ${value}`);
+  if (!Array.isArray(value) && !isPlainObject(value)) return notJson(path, `unsupported value of type ${describeType(value)}`);
+  if (ancestors.has(value)) return notJson(path, "circular reference");
   const nested = new Set([...ancestors, value]);
-  const members = Array.isArray(value)
-    ? value.map((element, index) => [`${path}[${index}]`, element])
-    : Object.keys(value).map((key) => [`${path}.${key}`, value[key]]);
-  for (const [memberPath, member] of members) {
+  const isArray = Array.isArray(value);
+  const keys = isArray ? Array.from({ length: value.length }, (_, index) => index) : Object.keys(value);
+  const entries = [];
+  for (const key of keys) {
+    const member = value[key];
     // canonicalJson writes undefined array elements as null and drops undefined object members.
-    if (member === undefined) continue;
-    const found = findNonJsonValueWithin(member, memberPath, nested);
-    if (found !== null) return found;
+    const copied = member === undefined ? { ok: true, value: undefined } : copyJsonDataWithin(member, isArray ? `${path}[${key}]` : `${path}.${key}`, nested);
+    if (!copied.ok) return copied;
+    entries.push([key, copied.value]);
   }
-  return null;
+  // fromEntries defines own members, so a "__proto__" key stays data instead of setting the prototype.
+  return { ok: true, value: isArray ? entries.map(([, member]) => member) : Object.fromEntries(entries) };
+}
+
+function notJson(path, problem) {
+  return { ok: false, found: { path, problem } };
 }
 
 function serializeFiniteNumber(value) {

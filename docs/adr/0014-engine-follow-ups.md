@@ -72,6 +72,18 @@ reminder while the clock reads 08:00.
 - A plugin's `validate()` that throws a value with no string form, or returns an error whose
   `message` is not a string or cannot be read, rejects its task (`plugin-params-invalid`) as
   before, and the tick goes on; before, logging that rejection could reject the tick.
+- A task spec is copied as JSON data before it is checked, and the checks read the copy, so
+  each field, nested ones included, is read once. Only the id of a spec that cannot be copied is
+  read again, to report it. A spec whose getter throws is rejected on its own
+  as `invalid-spec` ("task spec could not be read: …"); its id is reported when it can be read.
+  The copy is frozen before plugins validate their params, so a `validate()` that writes to its
+  nested params throws, and the task is rejected as `plugin-params-invalid`; in non-strict code a
+  plain assignment is ignored instead. A write to top-level
+  params changes only the plugin's own shallow copy. Either way, plugin code cannot change a
+  spec's `taskVersion`.
+  The task list and each participants page are read once, inside the port's `try`: a list
+  element, `items` or `nextCursor` getter that throws aborts the tick at that port's stage
+  (`failedStage: "tasks"` or `"participants"`), keeping the outcomes of earlier pages.
 - `task-invalid` logs a rejected task's id like `participant-invalid` logs a participant's
   (a string cut to 128 characters, else `null` with `taskIdType`), its error's code and message
   bounded as in ADR 0013 §6, and only the string, number and boolean `details`, strings bounded
@@ -81,6 +93,14 @@ reminder while the clock reads 08:00.
 participant was skipped, and an action's decision stayed `claimed`.
 
 ## Consequences
+- A plugin `validate()` that filled in defaults by writing to nested params no longer works: its
+  task is rejected or, in non-strict code, the write is ignored. Before, the write was kept, and
+  the task's `taskVersion` depended on the plugin's code.
+- A spec holding a value that is not JSON data (a Date, NaN, a BigInt, a function, a circular
+  reference) is now rejected as `invalid-spec`, naming the value's path, before any other check.
+  Before, the field's own check usually caught it first, with a field-specific code: an ORM that
+  returns `activeFrom` as a `Date` got `invalid-active-range`; `priority: NaN` got `invalid-field`;
+  an unknown field holding a Date got `unknown-field`.
 - `validateTaskSet` and `validatePluginParams` now give the message `"params rejected"` when a
   plugin's `validate()` error has a non-string `message` (before, the raw value), and
   `"validate() threw: [unprintable <type>]"` for a thrown value with no string form. The plugin's

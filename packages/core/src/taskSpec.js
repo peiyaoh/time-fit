@@ -1,5 +1,5 @@
 import { DateTime } from "luxon";
-import { findNonJsonValue } from "./canonicalJson.js";
+import { copyJsonData } from "./canonicalJson.js";
 import { checkpointKind, normalizeCheckpoint } from "./checkpoint.js";
 import { validateEligibility } from "./eligibility.js";
 import { computeTaskVersion } from "./identity.js";
@@ -7,6 +7,7 @@ import { validateOutcomes } from "./outcomes.js";
 import { assertValidationContext } from "./pluginParams.js";
 import { validatePrecondition } from "./precondition.js";
 import { err, ok } from "./result.js";
+import { thrownMessage } from "./thrownMessage.js";
 import { isValidTimeZone } from "./timeZone.js";
 
 /**
@@ -46,9 +47,43 @@ const TASK_KEYS = new Set([
  */
 export function validateTaskSpec(spec, context) {
   assertValidationContext(context);
-  if (typeof spec !== "object" || spec === null || Array.isArray(spec)) {
-    return err("invalid-spec", "task spec must be an object");
+  const copied = copyTaskSpec(spec);
+  return copied.ok ? validateTaskSpecCopy(copied.value, context) : copied;
+}
+
+// The spec is copied once, reading each field once, and the checks read the copy, so a getter
+// cannot pass a check and then change. The normalized spec is hashed into taskVersion with
+// canonicalJson, so the copy also rejects a Date, NaN, function or circular value here rather
+// than crash the whole task set. The copy is frozen before plugins validate their params, so
+// plugin code cannot change what is hashed.
+function copyTaskSpec(spec) {
+  let copied;
+  try {
+    // Inside the try: Array.isArray throws for a revoked Proxy.
+    if (typeof spec !== "object" || spec === null || Array.isArray(spec)) {
+      return err("invalid-spec", "task spec must be an object");
+    }
+    copied = copyJsonData(spec, "task");
+  } catch (error) {
+    return withTaskId(err("invalid-spec", `task spec could not be read: ${thrownMessage(error)}`), readRawTaskId(spec));
   }
+  if (!copied.ok) {
+    const { path, problem } = copied.found;
+    return withTaskId(err("invalid-spec", `${path}: ${problem} is not JSON data`, { path }), readRawTaskId(spec));
+  }
+  return ok(deepFreeze(copied.value));
+}
+
+// Only for reporting a spec that could not be copied; the id may be the getter that threw.
+function readRawTaskId(spec) {
+  try {
+    return spec?.id;
+  } catch {
+    return undefined;
+  }
+}
+
+function validateTaskSpecCopy(spec, context) {
   const unknownKey = Object.keys(spec).find((key) => !TASK_KEYS.has(key));
   if (unknownKey !== undefined) return err("unknown-field", `unknown task field "${unknownKey}"`, { taskId: spec.id });
   for (const check of TASK_CHECKS) {
@@ -80,17 +115,18 @@ export function validateTaskSet(specs, context, { maxTasks = DEFAULT_MAX_TASKS }
       seenIds.add(result.value.id);
       tasks.push(Object.freeze({ spec: result.value, taskVersion: computeTaskVersion(result.value) }));
     } else {
-      rejected.push(Object.freeze({ index, taskId: spec?.id, error: result.error }));
+      // Every rejection of an object spec carries the id it was read with, so it is not read again.
+      rejected.push(Object.freeze({ index, taskId: result.error.details?.taskId, error: result.error }));
     }
   }
   return Object.freeze({ tasks: Object.freeze(tasks), rejected: Object.freeze(rejected) });
 }
 
 function validateWithinSet(spec, index, seenIds, context, maxTasks) {
-  if (index >= maxTasks) return err("task-cap-exceeded", `more than ${maxTasks} tasks`);
+  if (index >= maxTasks) return withTaskId(err("task-cap-exceeded", `more than ${maxTasks} tasks`), readRawTaskId(spec));
   const result = validateTaskSpec(spec, context);
   if (result.ok && seenIds.has(result.value.id)) {
-    return err("duplicate-task-id", `task id "${result.value.id}" appears more than once`);
+    return withTaskId(err("duplicate-task-id", `task id "${result.value.id}" appears more than once`), result.value.id);
   }
   return result;
 }
@@ -105,7 +141,6 @@ const TASK_CHECKS = Object.freeze([
   checkEligibility,
   checkPrecondition,
   (spec, context) => validateOutcomes(spec.outcomes, context),
-  checkJsonData,
 ]);
 
 function checkId(spec) {
@@ -180,13 +215,6 @@ function checkPrecondition(spec, context) {
   return spec.precondition === undefined ? ok(undefined) : validatePrecondition(spec.precondition, context);
 }
 
-// The normalized spec is hashed into taskVersion with canonicalJson, so a Date, NaN, function or
-// circular value anywhere in it must reject this task here rather than crash the whole task set.
-function checkJsonData(spec) {
-  const found = findNonJsonValue(spec, "task");
-  return found === null ? ok(undefined) : err("invalid-spec", `${found.path}: ${found.problem} is not JSON data`, { path: found.path });
-}
-
 function normalizedTask(spec, checkpoints) {
   const optional = (key, value) => (value === undefined ? {} : { [key]: value });
   return {
@@ -197,10 +225,10 @@ function normalizedTask(spec, checkpoints) {
     priority: spec.priority ?? DEFAULT_PRIORITY,
     ...optional("activeFrom", toUtcIso(spec.activeFrom)),
     ...optional("activeUntil", toUtcIso(spec.activeUntil)),
-    ...optional("eligibility", copyData(spec.eligibility)),
+    ...optional("eligibility", spec.eligibility),
     checkpoints,
-    ...optional("precondition", copyData(spec.precondition)),
-    outcomes: copyData(spec.outcomes),
+    ...optional("precondition", spec.precondition),
+    outcomes: spec.outcomes,
     logUnavailable: spec.logUnavailable ?? true,
   };
 }
@@ -213,10 +241,6 @@ function isIsoInstant(value) {
 
 function toUtcIso(value) {
   return value === undefined ? undefined : new Date(value).toISOString();
-}
-
-function copyData(value) {
-  return value === undefined ? undefined : structuredClone(value);
 }
 
 function withTaskId(result, taskId) {

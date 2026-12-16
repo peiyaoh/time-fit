@@ -27,7 +27,8 @@ logged at debug level as `participant-invalid` with the copy error, whose messag
 offending value, such as a function's source text or a Symbol's description, or be whatever one of
 the row's getters threw. A row rejected for
 its id logs at most the first 256 characters of a string id, and only the type of any other id;
-`task-invalid` does the same for a rejected task's id, at most 128 characters. A
+`task-invalid` does the same for a rejected task's id, at most 128 characters, and a task spec
+whose getter throws is logged there with that getter's message. A
 preference resolver's returned error code and message are logged at debug level as
 `preference-unresolved`.
 Error codes, messages, and stacks the engine stores or logs are bounded (128, 1,024, and 4,096 characters; see

@@ -186,7 +186,7 @@
  * @template [P=Record<string, unknown>]
  * @typedef {object} ConditionPlugin
  * @property {string} type
- * @property {(params: P) => ValidationResult} [validate]
+ * @property {(params: P) => ValidationResult} [validate]  checks params without changing them (nested params are frozen)
  * @property {(params: P, ctx: PluginContext) => Promise<ConditionResult>} evaluate
  */
 
@@ -195,7 +195,7 @@
  * @template [P=Record<string, unknown>]
  * @typedef {object} ActionPlugin
  * @property {string} type
- * @property {(params: P) => ValidationResult} [validate]
+ * @property {(params: P) => ValidationResult} [validate]  checks params without changing them (nested params are frozen)
  * @property {(params: P, ctx: PluginContext) => Promise<ActionResult>} execute
  */
 

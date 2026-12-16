@@ -75,7 +75,10 @@ research data. Its `maxRecords` (default 10,000) must cover every decision insid
 window: when it is full of such records, new claims fail and those decisions are skipped, never
 run twice.
 
-Register immutable plugin objects. A Condition has `type`, optional `validate(params)`, and
+Register immutable plugin objects. A Condition has `type`, optional `validate(params)`, which only
+checks its params. Nested params are frozen: writing to them (filling in a default, sorting an
+array in place) throws in strict-mode code, which rejects the task, and is ignored in non-strict
+code. Apply defaults in `evaluate` or `execute` instead. A Condition also has
 `async evaluate(params, ctx)` returning `{ ok: true, met, evidence? }` or `{ ok: false, error }`.
 An Action similarly exposes `async execute(params, ctx)` and returns `{ ok: true, delivery? }` or
 `{ ok: false, error }`. `ctx` includes `decisionId`, task/checkpoint IDs, `scheduledAt`, zone,
