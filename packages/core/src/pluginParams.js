@@ -1,4 +1,5 @@
 import { err, ok } from "./result.js";
+import { thrownMessage } from "./thrownMessage.js";
 
 /**
  * @typedef {object} PluginValidator
@@ -74,14 +75,5 @@ function validateResultVerdict(result, details) {
   const pluginError = result.error;
   const message = pluginError?.message;
   return err("plugin-params-invalid", typeof message === "string" ? message : "params rejected", { ...details, pluginError });
-}
-
-// A plugin can throw anything, including values with no string form.
-function thrownMessage(error) {
-  try {
-    return String(error?.message ?? error);
-  } catch {
-    return `[unprintable ${typeof error}]`;
-  }
 }
 

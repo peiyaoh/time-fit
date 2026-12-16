@@ -144,10 +144,12 @@ function isLoggableScalar(value) {
 
 // windowFrom lets an adapter keep tasks that expired inside this window, whose earlier
 // occurrences are still due (ADR 0013).
+// The list is copied inside the try, so an element getter that throws aborts at the tasks stage.
 async function listActiveTasks(engine, tick, window) {
   let specs;
   try {
     specs = await engine.tasksPort.listActive(new Date(tick.now), { windowFrom: new Date(window.from) });
+    specs = Array.isArray(specs) ? Array.from(specs) : specs;
   } catch (error) {
     throw new TickAbort("tasks", error);
   }
@@ -195,19 +197,26 @@ async function* participantPages(engine, logger) {
 async function fetchParticipantPage(engine, cursor, limit) {
   let page;
   try {
-    page = await engine.participantsPort.iterate({ cursor, limit });
+    page = readParticipantPage(await engine.participantsPort.iterate({ cursor, limit }));
   } catch (error) {
     throw new TickAbort("participants", error);
   }
-  const validCursor = page?.nextCursor === null || typeof page?.nextCursor === "string";
-  if (!Array.isArray(page?.items) || !validCursor || page.items.length > limit) {
+  const { items, nextCursor } = page;
+  const validCursor = nextCursor === null || typeof nextCursor === "string";
+  if (!Array.isArray(items) || !validCursor || items.length > limit) {
     throw new TickAbort("participants", new TypeError("participants.iterate must resolve to { items (<= limit), nextCursor }"));
   }
   // A non-terminal page must make progress, or paging would never reach maxParticipants (ADR 0013).
-  if (page.items.length === 0 && page.nextCursor !== null) {
+  if (items.length === 0 && nextCursor !== null) {
     throw new TickAbort("participants", new TypeError("participants.iterate returned an empty page with a non-null nextCursor"));
   }
   return page;
+}
+
+// Reads the port's page once, copying its items, so a getter cannot pass the checks and then change.
+function readParticipantPage(page) {
+  const items = page?.items;
+  return { items: Array.isArray(items) ? Array.from(items) : items, nextCursor: page?.nextCursor };
 }
 
 async function evaluateParticipant(tickContext, tasks, raw) {

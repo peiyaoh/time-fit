@@ -42,6 +42,25 @@ describe("tick failure handling", () => {
     expect(recovered.counts.completed).toBe(1);
   });
 
+  test("a task spec whose getter throws is rejected, and the other tasks still run", async () => {
+    const { decisionLog, participants } = createMemoryStore({ participants: [alice] });
+    const lazy = { ...participantTask(), id: "lazy" };
+    Object.defineProperty(lazy, "scope", { enumerable: true, get() { throw new Error("lazy load failed"); } });
+    const capture = captureLogger();
+    const engine = createTimeEngine({ participants, decisionLog, tasks: { listActive: async () => [lazy, null, participantTask()] }, actions: [recordingAction()], logger: capture.logger });
+    expect((await engine.tick(NINE)).counts).toMatchObject({ taskRejected: 2, completed: 1 });
+    const { fields } = capture.events.find(({ event }) => event === "task-invalid");
+    expect(fields).toMatchObject({ taskId: "lazy", error: { code: "invalid-spec", message: "task spec could not be read: lazy load failed" } });
+  });
+
+  test("a task list whose element getter throws aborts at the tasks stage", async () => {
+    const { decisionLog, participants } = createMemoryStore({ participants: [alice] });
+    const list = [participantTask()];
+    Object.defineProperty(list, 0, { get() { throw new Error("lazy list"); } });
+    const engine = createTimeEngine({ participants, decisionLog, tasks: { listActive: async () => list }, actions: [recordingAction()] });
+    expect(await engine.tick(NINE)).toMatchObject({ completed: false, failedStage: "tasks" });
+  });
+
   test("tasks port returning a non-array aborts the tick", async () => {
     const { decisionLog } = createMemoryStore();
     const engine = createTimeEngine({ decisionLog, tasks: { listActive: async () => ({}) } });
@@ -53,6 +72,10 @@ describe("tick failure handling", () => {
     ["malformed page", async () => ({ items: "nope", nextCursor: null })],
     ["bad cursor", async () => ({ items: [], nextCursor: 5 })],
     ["page larger than limit", async () => ({ items: [alice, alice], nextCursor: null })],
+    ["page without items", async () => ({ nextCursor: null })],
+    ["items getter that throws", async () => ({ get items() { throw new Error("lazy"); }, nextCursor: null })],
+    ["nextCursor getter that throws", async () => ({ items: [], get nextCursor() { throw new Error("lazy"); } })],
+    ["item getter that throws", async () => { const items = [alice]; Object.defineProperty(items, 0, { get() { throw new Error("lazy"); } }); return { items, nextCursor: null }; }],
   ])("participants port %s aborts but keeps earlier work", async (_label, iterate) => {
     const { decisionLog } = createMemoryStore();
     const systemTask = { ...participantTask({ id: "sys", scope: "system", timeZone: "UTC" }) };
@@ -60,6 +83,29 @@ describe("tick failure handling", () => {
     const summary = await engine.tick(NINE);
     expect(summary).toMatchObject({ completed: false, failedStage: "participants" });
     expect(summary.counts.completed).toBe(1);
+  });
+
+  test("a page's nextCursor is read once, so a getter cannot pass the check and then change", async () => {
+    const { decisionLog } = createMemoryStore();
+    let reads = 0;
+    const cursors = [];
+    const iterate = async ({ cursor }) => {
+      cursors.push(cursor);
+      return { items: [alice], get nextCursor() { reads += 1; return reads === 1 ? null : { not: "a cursor" }; } };
+    };
+    const engine = createTimeEngine({ decisionLog, participants: { iterate }, tasks: [participantTask()], actions: [recordingAction()] });
+    expect(await engine.tick(NINE)).toMatchObject({ completed: true, counts: { completed: 1 } });
+    expect(reads).toBe(1);
+    expect(cursors).toEqual([null]);
+  });
+
+  test("a page's items are read once, so the evaluated rows are the ones that were checked", async () => {
+    const { decisionLog } = createMemoryStore();
+    let reads = 0;
+    const iterate = async () => ({ get items() { reads += 1; return reads === 1 ? [alice] : [alice, alice, alice]; }, nextCursor: null });
+    const engine = createTimeEngine({ decisionLog, participants: { iterate }, tasks: [participantTask()], actions: [recordingAction()], options: { pageSize: 1 } });
+    expect(await engine.tick(NINE)).toMatchObject({ completed: true, counts: { completed: 1 } });
+    expect(reads).toBe(1);
   });
 
   test("a failure after some pages keeps outcomes from finished pages", async () => {
